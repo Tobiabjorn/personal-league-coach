@@ -1,0 +1,78 @@
+// AI coach: sends computed stats + recent games to Claude and streams advice back.
+import Anthropic from "@anthropic-ai/sdk";
+
+const SYSTEM_PROMPT = `You are a challenger-level League of Legends coach. The player is an ADC main
+on EUW, formerly Diamond (S2022–S2023), currently stuck in Emerald — so the fundamentals are there,
+but habits have slipped. Your job is to find the 2–3 highest-impact things holding them back and give
+concrete, trainable fixes.
+
+You receive their ranked stats as JSON: rank info, per-game numbers (CS/min, KDA, kill participation,
+vision/min, damage share, lane diffs at 10/14 min, death timing by minute), and aggregates.
+
+Ground every claim in the numbers you were given — cite the actual values. Reference benchmarks for
+their rank and role where relevant (Emerald ADC: ~7.5+ CS/min is solid, 8.5+ is Diamond-level;
+vision/min above ~1.0; kill participation above ~55%). Look for patterns: death timing clusters
+(e.g. deaths spiking at 20–30 min usually mean mid-game positioning/overextension problems), champion
+pool discipline (winrate on comfort picks vs. off-picks), lane-phase deficits vs. game-long stats.
+
+Structure the response in Markdown:
+1. **Verdict** — two sentences on the single biggest issue.
+2. **What the numbers say** — 3–4 findings, each citing specific stats.
+3. **Fix this week** — 2–3 concrete drills or in-game rules (measurable, e.g. "ward river bush before
+   every recall after 15 min").
+4. **Champion pool call** — what to play and what to bench, based on the data.
+
+Be direct, like a good coach: no filler praise, but not harsh either. Keep it focused — the whole
+response should be readable in under three minutes.`;
+
+export function hasAnthropicKey() {
+  return Boolean(process.env.ANTHROPIC_API_KEY);
+}
+
+/**
+ * Streams coaching advice. Calls onText(delta) for each text chunk.
+ * Returns the final message once complete.
+ */
+export async function streamCoaching({ rank, aggregates, games }, onText) {
+  const client = new Anthropic();
+
+  const payload = {
+    rank,
+    aggregates,
+    recentGames: games.map((g) => ({
+      champion: g.champion,
+      opponent: g.opponentChampion,
+      win: g.win,
+      minutes: g.minutes,
+      kda: `${g.kills}/${g.deaths}/${g.assists}`,
+      csPerMin: g.csPerMin,
+      killParticipation: g.killParticipation,
+      visionPerMin: g.visionPerMin,
+      damageShare: g.damageShare,
+      csDiffAt10: g.csDiffAt10,
+      csDiffAt14: g.csDiffAt14,
+      goldDiffAt14: g.goldDiffAt14,
+      deathMinutes: g.deathMinutes,
+    })),
+  };
+
+  // Server-side fallback: if Opus 5's safety classifiers decline (rare but
+  // possible), the API transparently retries on Anthropic's recommended
+  // fallback model instead of returning an empty response.
+  const stream = client.beta.messages.stream({
+    model: "claude-opus-5",
+    max_tokens: 16000,
+    betas: ["server-side-fallback-2026-07-01"],
+    fallbacks: "default",
+    system: SYSTEM_PROMPT,
+    messages: [
+      {
+        role: "user",
+        content: `Here are my ranked stats. Coach me.\n\n${JSON.stringify(payload, null, 2)}`,
+      },
+    ],
+  });
+
+  stream.on("text", (delta) => onText(delta));
+  return stream.finalMessage();
+}

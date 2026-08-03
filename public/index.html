@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LoL Coach</title>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎯</text></svg>" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="identity">
+      <h1 id="riot-id">LoL Coach</h1>
+      <span id="rank-badge" class="rank-badge"></span>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="overview">Overview</button>
+      <button class="tab" data-tab="matches">Matches</button>
+      <button class="tab" data-tab="coach">AI Coach</button>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section id="setup" class="panel hidden">
+      <h2>Setup needed</h2>
+      <ol id="setup-steps"></ol>
+    </section>
+
+    <section id="loading" class="panel hidden">
+      <p id="loading-msg">Loading match history… a cold fetch is rate-limited by Riot and can take about a minute. Cached games load instantly next time.</p>
+      <div class="progress"><div id="progress-bar"></div></div>
+    </section>
+
+    <section id="tab-overview" class="tab-panel">
+      <div id="stat-tiles" class="tiles"></div>
+      <div class="charts">
+        <figure class="panel">
+          <figcaption>CS per minute — last games <span class="muted">(newest first, benchmark 7.5)</span></figcaption>
+          <div id="chart-cs"></div>
+        </figure>
+        <figure class="panel">
+          <figcaption>Your deaths by game minute</figcaption>
+          <div id="chart-deaths"></div>
+        </figure>
+      </div>
+      <figure class="panel">
+        <figcaption>Champion pool — ranked</figcaption>
+        <div id="champion-table"></div>
+      </figure>
+    </section>
+
+    <section id="tab-matches" class="tab-panel hidden">
+      <div id="match-list"></div>
+    </section>
+
+    <section id="tab-coach" class="tab-panel hidden">
+      <div class="panel">
+        <div class="coach-head">
+          <div>
+            <h2>AI Coach</h2>
+            <p class="muted">Claude analyzes your last 20 ranked games and tells you what to fix.</p>
+          </div>
+          <button id="coach-btn" class="primary">Coach me</button>
+        </div>
+        <article id="coach-output" class="coach-output"></article>
+      </div>
+    </section>
+  </main>
+
+  <div id="tooltip" class="tooltip hidden"></div>
+  <script src="app.js"></script>
+</body>
+</html>
