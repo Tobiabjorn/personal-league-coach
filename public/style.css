@@ -248,42 +248,53 @@ button.ghost {
 .zone-bar div { background: var(--series-1); height: 100%; }
 .zone-count { text-align: right; font-variant-numeric: tabular-nums; }
 
-/* goal benchmark */
-.goal-row {
+/* goal / skill profile (radar) */
+.gpi-layout { display: grid; grid-template-columns: 400px 1fr; gap: 28px; align-items: start; margin-top: 12px; }
+@media (max-width: 860px) { .gpi-layout { grid-template-columns: 1fr; } }
+.legend-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin: 0 5px 0 12px; }
+.legend-dot.you { background: var(--series-1); }
+.legend-dot.bench { background: var(--series-2); }
+
+.radar-ring { fill: none; stroke: var(--grid); stroke-width: 1; }
+.radar-spoke { stroke: var(--grid); stroke-width: 1; }
+.radar-poly { stroke-width: 2; }
+.radar-poly.you { fill: var(--series-1); fill-opacity: 0.22; stroke: var(--series-1); }
+.radar-poly.bench { fill: var(--series-2); fill-opacity: 0.14; stroke: var(--series-2); stroke-dasharray: 4 3; }
+.radar-dot { fill: var(--series-1); }
+.radar-label { fill: var(--ink-2); font-size: 11px; font-family: inherit; font-weight: 600; }
+.radar-label.behind { fill: var(--critical); }
+.radar-value { fill: var(--muted); font-size: 11px; font-family: inherit; font-variant-numeric: tabular-nums; }
+
+.focus-card {
+  border: 1px solid var(--border);
+  background: var(--page);
+  border-radius: 10px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+}
+.focus-card-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.focus-card-skill { font-size: 22px; font-weight: 700; margin: 2px 0 4px; }
+.focus-card-scores { font-size: 15px; font-variant-numeric: tabular-nums; margin-bottom: 6px; }
+.focus-card p { margin: 0; font-size: 13px; }
+
+.skill-row {
   display: grid;
-  grid-template-columns: 170px 1fr 130px;
-  gap: 14px;
-  align-items: center;
-  padding: 7px 0;
+  grid-template-columns: 1fr auto;
+  gap: 4px 14px;
+  padding: 9px 0;
   border-top: 1px solid var(--grid);
 }
-.goal-row:first-child { border-top: none; }
-.goal-label { font-size: 13px; color: var(--ink-2); }
-.goal-bars { display: grid; gap: 3px; }
-.goal-bar {
-  height: 18px;
-  border-radius: 4px;
-  min-width: 2px;
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-.goal-bar span {
-  position: absolute;
-  left: calc(100% + 8px);
-  font-size: 11px;
-  white-space: nowrap;
-  color: var(--ink-2);
-  font-variant-numeric: tabular-nums;
-}
-.goal-bar.you { background: var(--series-1); }
-.goal-bar.target { background: var(--series-2); }
-.goal-gap { font-size: 13px; color: var(--ink-2); text-align: right; font-variant-numeric: tabular-nums; }
+.skill-row:first-child { border-top: none; }
+.skill-name { font-size: 13px; font-weight: 600; }
+.skill-name .muted { font-weight: 400; font-size: 12px; }
+.skill-scores { font-size: 14px; font-variant-numeric: tabular-nums; text-align: right; }
+.skill-bars { grid-column: 1 / -1; display: grid; gap: 3px; }
+.skill-bar { height: 7px; border-radius: 4px; min-width: 2px; }
+.skill-bar.you.ahead { background: var(--series-1); }
+.skill-bar.you.behind { background: var(--critical); }
+.skill-bar.bench { background: var(--series-2); opacity: 0.55; }
 .pos-text { color: var(--good-text); }
-@media (max-width: 700px) {
-  .goal-row { grid-template-columns: 1fr; gap: 6px; }
-  .goal-gap { text-align: left; }
-}
+.neg-text { color: var(--critical); }
 
 /* matchups & champ select */
 .caption-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }

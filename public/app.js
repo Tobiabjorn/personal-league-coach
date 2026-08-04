@@ -554,15 +554,76 @@ async function loadMap() {
 }
 
 // --- goal: challenger ADC benchmark -----------------------------------------
-const GOAL_METRICS = [
-  { key: "csPerMin", you: (a) => a.avgCsPerMin, label: "CS / min", digits: 1, better: "higher" },
-  { key: "kda", you: (a) => a.avgKda, label: "KDA", digits: 1, better: "higher" },
-  { key: "deaths", you: (a) => a.avgDeaths, label: "Deaths / game", digits: 1, better: "lower" },
-  { key: "killParticipation", you: (a) => a.avgKillParticipation, label: "Kill participation %", digits: 0, better: "higher" },
-  { key: "visionPerMin", you: (a) => a.avgVisionPerMin, label: "Vision / min", digits: 2, better: "higher" },
-  { key: "damageShare", you: (a) => a.avgDamageShare, label: "Damage share %", digits: 0, better: "higher" },
-  { key: "goldPerMin", you: (a) => a.avgGoldPerMin, label: "Gold / min", digits: 0, better: "higher" },
+// Each skill maps a raw metric onto a 0–100 score using the SAME scale for you
+// and the benchmark, so the two radar shapes are directly comparable. `full` is
+// the value that scores 100 — set beyond Challenger level so there's headroom.
+const SKILLS = [
+  { key: "kda", skill: "Fighting", metric: "KDA", you: (a) => a.avgKda, full: 6, digits: 1, better: "higher" },
+  { key: "csPerMin", skill: "Farming", metric: "CS / min", you: (a) => a.avgCsPerMin, full: 10, digits: 1, better: "higher" },
+  { key: "goldPerMin", skill: "Economy", metric: "Gold / min", you: (a) => a.avgGoldPerMin, full: 620, digits: 0, better: "higher" },
+  { key: "damageShare", skill: "Aggression", metric: "Damage share %", you: (a) => a.avgDamageShare, full: 32, digits: 0, better: "higher" },
+  { key: "killParticipation", skill: "Teamplay", metric: "Kill participation %", you: (a) => a.avgKillParticipation, full: 65, digits: 0, better: "higher" },
+  { key: "deaths", skill: "Survivability", metric: "Deaths / game", you: (a) => a.avgDeaths, full: 9, digits: 1, better: "lower" },
+  { key: "visionPerMin", skill: "Vision", metric: "Vision / min", you: (a) => a.avgVisionPerMin, full: 1.2, digits: 2, better: "higher" },
 ];
+
+const scoreOf = (s, value) => {
+  if (value == null) return null;
+  const raw = s.better === "lower" ? 1 - value / s.full : value / s.full;
+  return Math.max(0, Math.min(100, Math.round(raw * 100)));
+};
+
+function radarChart(container, rows) {
+  const SIZE = 380, C = SIZE / 2, R = 132;
+  const svg = svgEl("svg", { viewBox: `0 0 ${SIZE} ${SIZE}`, role: "img" });
+  svg.setAttribute("aria-label", "Skill profile: you versus Challenger ADC mains");
+  const n = rows.length;
+  const angle = (i) => (i / n) * Math.PI * 2 - Math.PI / 2;
+  const pt = (i, pct) => [C + Math.cos(angle(i)) * R * pct, C + Math.sin(angle(i)) * R * pct];
+  const poly = (pcts) => pcts.map((p, i) => pt(i, p).map((v) => v.toFixed(1)).join(",")).join(" ");
+
+  // rings + spokes
+  for (const ring of [0.25, 0.5, 0.75, 1]) {
+    svg.append(svgEl("polygon", { points: poly(rows.map(() => ring)), class: "radar-ring" }));
+  }
+  rows.forEach((_, i) => {
+    const [x, y] = pt(i, 1);
+    svg.append(svgEl("line", { x1: C, y1: C, x2: x, y2: y, class: "radar-spoke" }));
+  });
+
+  // benchmark first so your shape sits on top
+  svg.append(svgEl("polygon", { points: poly(rows.map((r) => (r.bench ?? 0) / 100)), class: "radar-poly bench" }));
+  svg.append(svgEl("polygon", { points: poly(rows.map((r) => r.score / 100)), class: "radar-poly you" }));
+
+  rows.forEach((r, i) => {
+    const [x, y] = pt(i, r.score / 100);
+    const dot = svgEl("circle", { cx: x, cy: y, r: 4, class: "radar-dot" });
+    attachTooltip(
+      dot,
+      `<b>${r.skill} — ${r.score}/100</b>${r.metric}: ${r.value?.toFixed(r.digits)} (Challenger ${r.benchValue?.toFixed(r.digits)})`
+    );
+    svg.append(dot);
+
+    const [lx, ly] = pt(i, 1.22);
+    const label = svgEl("text", {
+      x: lx, y: ly,
+      "text-anchor": Math.abs(lx - C) < 12 ? "middle" : lx > C ? "start" : "end",
+      class: `radar-label${r.gap < 0 ? " behind" : ""}`,
+    });
+    label.textContent = r.skill;
+    svg.append(label);
+    const val = svgEl("text", {
+      x: lx, y: ly + 13,
+      "text-anchor": Math.abs(lx - C) < 12 ? "middle" : lx > C ? "start" : "end",
+      class: "radar-value",
+    });
+    val.textContent = r.score;
+    svg.append(val);
+  });
+
+  container.classList.add("chart");
+  container.replaceChildren(svg);
+}
 
 let goalTimer = null;
 
@@ -574,29 +635,58 @@ function renderGoal(benchmark) {
     return;
   }
   if (!agg) return;
-  $("#goal-sub").textContent =
-    `Your last ${agg.games} games vs. ${benchmark.sampleGames} games from ${benchmark.sampledMains ?? "sampled"} Challenger EUW ADC mains (mastery-verified, sampled ${new Date(benchmark.createdAt).toLocaleDateString()}).`;
+  $("#goal-sub").innerHTML =
+    `Your last ${agg.games} games vs. ${benchmark.sampleGames} games from ${benchmark.sampledMains ?? "sampled"} Challenger EUW ADC mains. ` +
+    `<span class="legend-dot you"></span>You <span class="legend-dot bench"></span>Challenger`;
   $("#goal-build").textContent = "Resample";
 
-  list.innerHTML = GOAL_METRICS.map((m) => {
-    const you = m.you(agg);
-    const goal = benchmark.metrics[m.key];
-    if (you == null || goal == null) return "";
-    const max = Math.max(you, goal) || 1;
-    const closing = m.better === "lower" ? you <= goal : you >= goal;
-    const gap = m.better === "lower" ? you - goal : goal - you;
-    const gapTxt = closing
-      ? `<span class="pos-text">at Challenger level ✓</span>`
-      : `${gap.toFixed(m.digits)} to go`;
-    return `<div class="goal-row">
-      <div class="goal-label">${m.label}</div>
-      <div class="goal-bars">
-        <div class="goal-bar you" style="width:${(you / max) * 78}%"><span>${you.toFixed(m.digits)} you</span></div>
-        <div class="goal-bar target" style="width:${(goal / max) * 78}%"><span>${goal.toFixed(m.digits)} chall</span></div>
-      </div>
-      <div class="goal-gap ${closing ? "pos-text" : ""}">${gapTxt}</div>
-    </div>`;
-  }).join("");
+  const rows = SKILLS.map((s) => {
+    const value = s.you(agg);
+    const benchValue = benchmark.metrics[s.key];
+    const score = scoreOf(s, value);
+    const bench = scoreOf(s, benchValue);
+    return { ...s, value, benchValue, score, bench, gap: score - bench };
+  }).filter((r) => r.score != null && r.bench != null);
+
+  radarChart($("#goal-radar"), rows);
+
+  // The weakest skill relative to Challenger — the one worth working on.
+  const focus = [...rows].sort((a, b) => a.gap - b.gap)[0];
+  $("#goal-focus").innerHTML = focus
+    ? `<div class="focus-card">
+        <div class="focus-card-label">Skill to focus <span class="muted">vs Challenger ADC</span></div>
+        <div class="focus-card-skill">${focus.skill}</div>
+        <div class="focus-card-scores">
+          <b class="${focus.gap < 0 ? "neg-text" : "pos-text"}">${focus.score}</b>
+          <span class="muted">vs</span> <b>${focus.bench}</b>
+          <span class="muted">· ${focus.metric} ${focus.value.toFixed(focus.digits)} vs ${focus.benchValue.toFixed(focus.digits)}</span>
+        </div>
+        <p class="muted">${
+          focus.gap < 0
+            ? "Biggest gap to Challenger level — improving this moves your rating most."
+            : "You're ahead of the Challenger sample on every tracked skill."
+        }</p>
+      </div>`
+    : "";
+
+  list.innerHTML = rows
+    .slice()
+    .sort((a, b) => a.gap - b.gap)
+    .map((r) => {
+      const ahead = r.gap >= 0;
+      return `<div class="skill-row">
+        <div class="skill-name">${r.skill} <span class="muted">${r.metric}</span></div>
+        <div class="skill-scores">
+          <b class="${ahead ? "pos-text" : "neg-text"}">${r.score}</b>
+          <span class="muted">vs ${r.bench}</span>
+        </div>
+        <div class="skill-bars">
+          <div class="skill-bar you ${ahead ? "ahead" : "behind"}" style="width:${r.score}%"></div>
+          <div class="skill-bar bench" style="width:${r.bench}%"></div>
+        </div>
+      </div>`;
+    })
+    .join("");
 }
 
 async function loadGoal() {
