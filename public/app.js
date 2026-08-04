@@ -339,43 +339,17 @@ async function loadMatchups() {
 
 // --- position heatmap -------------------------------------------------------
 const MAP_MAX = 14820;
-const GRID = 14;
+const GRID = 24;
+// Riot's map11 bounds — the rendered rift image covers slightly more than the
+// playable area, so use these to line coordinates up with the artwork.
+const MAP_MIN_X = -120, MAP_MAX_X = 14870;
+const MAP_MIN_Y = -120, MAP_MAX_Y = 14980;
 let mapEvents = null;
 let mapFilter = { type: "death", from: 0, to: 99 };
 
 // Game coords -> 512x512 SVG space (game y grows upward, SVG y grows downward).
-const mx = (x) => (x / MAP_MAX) * 512;
-const my = (y) => (1 - y / MAP_MAX) * 512;
-
-function riftBase(svg) {
-  const p = (nx, ny) => `${(nx * 512).toFixed(1)},${((1 - ny) * 512).toFixed(1)}`;
-  svg.append(svgEl("rect", { x: 0, y: 0, width: 512, height: 512, rx: 10, class: "map-bg" }));
-  // lanes
-  for (const d of [
-    `M${p(0.12, 0.12)} L${p(0.88, 0.88)}`,                    // mid
-    `M${p(0.1, 0.15)} L${p(0.1, 0.85)} L${p(0.85, 0.9)}`,     // top
-    `M${p(0.15, 0.1)} L${p(0.85, 0.1)} L${p(0.9, 0.85)}`,     // bot
-  ]) {
-    svg.append(svgEl("path", { d, class: "map-lane" }));
-  }
-  svg.append(svgEl("path", { d: `M${p(0.9, 0.08)} L${p(0.08, 0.9)}`, class: "map-river" }));
-  // bases
-  svg.append(svgEl("circle", { cx: mx(1300), cy: my(1300), r: 26, class: "map-base you" }));
-  svg.append(svgEl("circle", { cx: mx(13500), cy: my(13500), r: 26, class: "map-base enemy" }));
-  // objective pits
-  for (const [gx, gy, label] of [
-    [9866, 4414, "Dragon"],
-    [4950, 10400, "Baron"],
-  ]) {
-    svg.append(svgEl("circle", { cx: mx(gx), cy: my(gy), r: 13, class: "map-pit" }));
-    const t = svgEl("text", { x: mx(gx), y: my(gy) + 26, "text-anchor": "middle", class: "map-label" });
-    t.textContent = label;
-    svg.append(t);
-  }
-  const you = svgEl("text", { x: mx(1300), y: my(1300) + 44, "text-anchor": "middle", class: "map-label" });
-  you.textContent = "You";
-  svg.append(you);
-}
+const mx = (x) => ((x - MAP_MIN_X) / (MAP_MAX_X - MAP_MIN_X)) * 512;
+const my = (y) => (1 - (y - MAP_MIN_Y) / (MAP_MAX_Y - MAP_MIN_Y)) * 512;
 
 function renderMap() {
   if (!mapEvents) return;
@@ -387,34 +361,76 @@ function renderMap() {
   // bin into a grid
   const cells = new Map();
   for (const e of points) {
-    const i = Math.min(GRID - 1, Math.floor((e.x / MAP_MAX) * GRID));
-    const j = Math.min(GRID - 1, Math.floor((e.y / MAP_MAX) * GRID));
+    const i = Math.min(GRID - 1, Math.max(0, Math.floor((mx(e.x) / 512) * GRID)));
+    const j = Math.min(GRID - 1, Math.max(0, Math.floor(((512 - my(e.y)) / 512) * GRID)));
     const key = `${i},${j}`;
     cells.set(key, (cells.get(key) ?? 0) + 1);
   }
   const max = Math.max(1, ...cells.values());
 
-  const svg = svgEl("svg", { viewBox: "0 0 512 512", role: "img" });
+  const usingFallback = !mapImage.startsWith("/");
+  const svg = svgEl("svg", {
+    viewBox: "0 0 512 512",
+    role: "img",
+    // The Data Dragon fallback is a pale minimap: multiply reads there, while
+    // screen is right for the dark high-detail render.
+    class: usingFallback ? "map-svg pale" : "map-svg",
+  });
   svg.setAttribute("aria-label", `${mapFilter.type} positions across ${games} games`);
-  riftBase(svg);
+
+  // blur filter so the binned grid reads as a smooth heat layer
+  const defs = svgEl("defs", {});
+  const filter = svgEl("filter", { id: "heat-blur", x: "-10%", y: "-10%", width: "120%", height: "120%" });
+  filter.append(svgEl("feGaussianBlur", { stdDeviation: 5 }));
+  defs.append(filter);
+  svg.append(defs);
+
+  // real Summoner's Rift artwork from Riot's CDN
+  const img = svgEl("image", { x: 0, y: 0, width: 512, height: 512, href: mapImageUrl() });
+  img.setAttribute("preserveAspectRatio", "none");
+  svg.append(img);
+  // scrim so the heat layer stays legible over the artwork
+  svg.append(svgEl("rect", { x: 0, y: 0, width: 512, height: 512, class: "map-scrim" }));
 
   const cell = 512 / GRID;
+  const heat = svgEl("g", { filter: "url(#heat-blur)", class: "heat-layer" });
+  // Density is heavily skewed — most cells hold one or two events while a
+  // hotspot holds dozens. A linear scale paints the whole map with the lowest
+  // colour, so intensity rides a power curve instead.
+  const intensity = (count) => Math.pow(count / max, 0.75);
   for (const [key, count] of cells) {
     const [i, j] = key.split(",").map(Number);
-    const step = Math.max(1, Math.ceil((count / max) * 6));
+    const t = intensity(count);
+    heat.append(
+      svgEl("rect", {
+        x: i * cell,
+        y: 512 - (j + 1) * cell,
+        width: cell,
+        height: cell,
+        fill: `var(--heat-${Math.min(6, Math.max(1, Math.ceil(t * 6)))})`,
+        "fill-opacity": Math.min(0.95, t * 1.15),
+      })
+    );
+  }
+  svg.append(heat);
+
+  // transparent hit layer on top — the blurred cells are hard to target
+  const hits = svgEl("g", {});
+  for (const [key, count] of cells) {
+    const [i, j] = key.split(",").map(Number);
     const rect = svgEl("rect", {
       x: i * cell,
       y: 512 - (j + 1) * cell,
       width: cell,
       height: cell,
-      fill: `var(--heat-${step})`,
-      "fill-opacity": 0.34 + (count / max) * 0.5,
       class: "map-cell",
     });
-    const zone = zoneName((i + 0.5) * (MAP_MAX / GRID), (j + 0.5) * (MAP_MAX / GRID));
-    attachTooltip(rect, `<b>${count} ${mapFilter.type}${count === 1 ? "" : "s"}</b>${zone}`);
-    svg.append(rect);
+    const gx = MAP_MIN_X + ((i + 0.5) / GRID) * (MAP_MAX_X - MAP_MIN_X);
+    const gy = MAP_MIN_Y + ((j + 0.5) / GRID) * (MAP_MAX_Y - MAP_MIN_Y);
+    attachTooltip(rect, `<b>${count} ${mapFilter.type}${count === 1 ? "" : "s"}</b>${zoneName(gx, gy)}`);
+    hits.append(rect);
   }
+  svg.append(hits);
 
   const chart = $("#map-chart");
   chart.classList.add("chart");
@@ -443,10 +459,31 @@ function renderMap() {
     `${mapFilter.to < 99 || mapFilter.from > 0 ? ` (minutes ${mapFilter.from}–${mapFilter.to === 99 ? "end" : mapFilter.to})` : ""}. Red-side games are mirrored so you're always bottom-left.`;
 
   $("#map-legend").innerHTML =
-    `<span class="muted">Fewer</span>` +
+    `<span class="muted">Fewer</span>` + // green -> red
+
     [1, 2, 3, 4, 5, 6].map((s) => `<i style="background:var(--heat-${s})"></i>`).join("") +
     `<span class="muted">More (max ${max} in one cell)</span>`;
 }
+
+// Prefers a local high-detail rift render (public/rift.jpg|png|webp) and falls
+// back to Data Dragon's flat minimap, which is much less readable under a heat
+// overlay. Resolved once per page load.
+let mapImage = null;
+async function resolveMapImage() {
+  if (mapImage) return mapImage;
+  for (const candidate of ["/rift.jpg", "/rift.png", "/rift.webp"]) {
+    try {
+      const res = await fetch(candidate, { method: "HEAD" });
+      if (res.ok && (res.headers.get("content-type") ?? "").startsWith("image/")) {
+        mapImage = candidate;
+        return mapImage;
+      }
+    } catch {}
+  }
+  mapImage = `https://ddragon.leagueoflegends.com/cdn/${ddVersion}/img/map/map11.png`;
+  return mapImage;
+}
+const mapImageUrl = () => mapImage;
 
 // Mirrors src/heatmap.js zoneOf so tooltips can name a cell client-side.
 function zoneName(x, y) {
@@ -479,6 +516,8 @@ document.querySelectorAll("#map-time .seg-btn").forEach((btn) =>
 async function loadMap() {
   if (mapEvents) return;
   try {
+    await loadDdragonVersion(); // needed for the fallback artwork URL
+    await resolveMapImage();
     mapEvents = await (await fetch("/api/heatmap")).json();
     renderMap();
   } catch {

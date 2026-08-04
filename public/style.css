@@ -14,13 +14,15 @@
   --good: #0ca30c;
   --good-text: #006300;
   --critical: #d03b3b;
-  /* sequential blue ramp: light = few, dark = many */
-  --heat-1: #cde2fb;
-  --heat-2: #9ec5f4;
-  --heat-3: #6da7ec;
-  --heat-4: #3987e5;
-  --heat-5: #256abf;
-  --heat-6: #104281;
+  /* heat ramp: green = few -> red = many. Tuned for the screen blend over the
+     rift artwork, so the low steps are dark (they add almost no light and let
+     terrain show through) and the high steps glow. Same in both themes. */
+  --heat-1: #0d4d12;
+  --heat-2: #2f9e33;
+  --heat-3: #9fd130;
+  --heat-4: #f2c230;
+  --heat-5: #f4711e;
+  --heat-6: #e8231f;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -36,13 +38,6 @@
     --series-1: #3987e5;
     --series-2: #d95926;
     --good-text: #0ca30c;
-    /* inverted on dark: dark recedes into the surface, bright = hot */
-    --heat-1: #184f95;
-    --heat-2: #256abf;
-    --heat-3: #3987e5;
-    --heat-4: #6da7ec;
-    --heat-5: #9ec5f4;
-    --heat-6: #cde2fb;
   }
 }
 
@@ -235,16 +230,16 @@ button.ghost {
 .seg-btn.active { background: var(--series-1); color: #fff; font-weight: 600; }
 .map-layout { display: grid; grid-template-columns: minmax(0, 1.1fr) 1fr; gap: 24px; margin-top: 16px; align-items: start; }
 @media (max-width: 820px) { .map-layout { grid-template-columns: 1fr; } }
-.map-bg { fill: var(--page); stroke: var(--border); stroke-width: 1; }
-.map-lane { stroke: var(--grid); stroke-width: 16; fill: none; stroke-linecap: round; stroke-linejoin: round; }
-.map-river { stroke: var(--grid); stroke-width: 22; fill: none; opacity: 0.7; stroke-linecap: round; }
-.map-base { fill: none; stroke: var(--baseline); stroke-width: 2; }
-.map-base.you { stroke: var(--series-1); }
-.map-base.enemy { stroke: var(--series-2); }
-.map-pit { fill: none; stroke: var(--baseline); stroke-width: 1.5; }
-.map-label { fill: var(--muted); font-size: 11px; font-family: inherit; }
-.map-cell { stroke: var(--surface); stroke-width: 0.5; }
-.map-cell:hover { stroke: var(--ink); stroke-width: 1.5; }
+#map-chart svg { border-radius: 10px; overflow: hidden; border: 1px solid var(--border); }
+.map-scrim { fill: rgba(4, 8, 6, 0.35); }
+/* screen blend: the heat glows over the dark terrain instead of painting it
+   out, so map structure stays readable under dense areas */
+.heat-layer { mix-blend-mode: screen; }
+/* the pale Data Dragon fallback needs the opposite: darken, don't lighten */
+.map-svg.pale .heat-layer { mix-blend-mode: multiply; }
+.map-svg.pale .map-scrim { display: none; }
+.map-cell { fill: transparent; }
+.map-cell:hover { fill: rgba(255, 255, 255, 0.18); }
 .map-legend { display: flex; align-items: center; gap: 4px; margin-top: 16px; font-size: 12px; flex-wrap: wrap; }
 .map-legend i { width: 22px; height: 12px; border-radius: 2px; display: inline-block; }
 .zone-row { display: grid; grid-template-columns: 1fr 90px 74px; gap: 10px; align-items: center; padding: 5px 0; font-size: 13px; }
