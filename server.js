@@ -9,6 +9,7 @@ import { getChampSelect } from "./src/lcu.js";
 import { hasAnthropicKey, streamCoaching, streamPickAdvice } from "./src/coach.js";
 import { loadFocus, clearFocus, generateFocus, computeProgress } from "./src/focus.js";
 import { loadBenchmark, buildBenchmark, benchmarkJob } from "./src/benchmark.js";
+import { positionalEvents } from "./src/heatmap.js";
 
 const app = express();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -305,6 +306,29 @@ app.post("/api/champselect/advice", async (req, res) => {
     } else {
       sendError(res, err);
     }
+  }
+});
+
+// Map heatmap: every kill/death position across cached games, normalized so
+// the user is always blue side. Cache-only, so it's instant.
+app.get("/api/heatmap", async (req, res) => {
+  try {
+    const account = await riot.getAccount();
+    const ids = await riot.listCachedMatchIds();
+    const events = [];
+    let games = 0;
+    for (const id of ids) {
+      const match = await riot.getCachedMatch(id);
+      if (!match || match.info?.queueId !== 420) continue;
+      if ((match.info?.gameDuration ?? 0) < 300) continue;
+      const timeline = await riot.getCachedTimeline(id);
+      if (!timeline) continue;
+      games += 1;
+      events.push(...positionalEvents(match, timeline, account.puuid));
+    }
+    res.json({ games, events });
+  } catch (err) {
+    sendError(res, err);
   }
 });
 

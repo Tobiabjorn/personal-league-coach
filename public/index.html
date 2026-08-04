@@ -16,6 +16,7 @@
     <nav class="tabs" role="tablist">
       <button class="tab active" data-tab="overview">Overview</button>
       <button class="tab" data-tab="matches">Matches</button>
+      <button class="tab" data-tab="map">Map</button>
       <button class="tab" data-tab="live">Live</button>
       <button class="tab" data-tab="coach">AI Coach</button>
     </nav>
@@ -91,6 +92,37 @@
 
     <section id="tab-matches" class="tab-panel hidden">
       <div id="match-list"></div>
+    </section>
+
+    <section id="tab-map" class="tab-panel hidden">
+      <div class="panel">
+        <div class="coach-head">
+          <div>
+            <h2>Position map</h2>
+            <p class="muted" id="map-sub">Where you die and where you get kills, across every cached game. Red-side games are mirrored so you're always bottom-left.</p>
+          </div>
+          <div class="map-controls">
+            <div class="seg" id="map-type">
+              <button class="seg-btn active" data-type="death">Deaths</button>
+              <button class="seg-btn" data-type="kill">Kills</button>
+            </div>
+            <div class="seg" id="map-time">
+              <button class="seg-btn active" data-from="0" data-to="99">All game</button>
+              <button class="seg-btn" data-from="0" data-to="14">0–14</button>
+              <button class="seg-btn" data-from="14" data-to="25">14–25</button>
+              <button class="seg-btn" data-from="25" data-to="99">25+</button>
+            </div>
+          </div>
+        </div>
+        <div class="map-layout">
+          <div id="map-chart"></div>
+          <div>
+            <h3 class="live-team">Hotspots</h3>
+            <div id="map-zones"></div>
+            <div id="map-legend" class="map-legend"></div>
+          </div>
+        </div>
+      </div>
     </section>
 
     <section id="tab-live" class="tab-panel hidden">

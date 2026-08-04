@@ -337,6 +337,155 @@ async function loadMatchups() {
   } catch {}
 }
 
+// --- position heatmap -------------------------------------------------------
+const MAP_MAX = 14820;
+const GRID = 14;
+let mapEvents = null;
+let mapFilter = { type: "death", from: 0, to: 99 };
+
+// Game coords -> 512x512 SVG space (game y grows upward, SVG y grows downward).
+const mx = (x) => (x / MAP_MAX) * 512;
+const my = (y) => (1 - y / MAP_MAX) * 512;
+
+function riftBase(svg) {
+  const p = (nx, ny) => `${(nx * 512).toFixed(1)},${((1 - ny) * 512).toFixed(1)}`;
+  svg.append(svgEl("rect", { x: 0, y: 0, width: 512, height: 512, rx: 10, class: "map-bg" }));
+  // lanes
+  for (const d of [
+    `M${p(0.12, 0.12)} L${p(0.88, 0.88)}`,                    // mid
+    `M${p(0.1, 0.15)} L${p(0.1, 0.85)} L${p(0.85, 0.9)}`,     // top
+    `M${p(0.15, 0.1)} L${p(0.85, 0.1)} L${p(0.9, 0.85)}`,     // bot
+  ]) {
+    svg.append(svgEl("path", { d, class: "map-lane" }));
+  }
+  svg.append(svgEl("path", { d: `M${p(0.9, 0.08)} L${p(0.08, 0.9)}`, class: "map-river" }));
+  // bases
+  svg.append(svgEl("circle", { cx: mx(1300), cy: my(1300), r: 26, class: "map-base you" }));
+  svg.append(svgEl("circle", { cx: mx(13500), cy: my(13500), r: 26, class: "map-base enemy" }));
+  // objective pits
+  for (const [gx, gy, label] of [
+    [9866, 4414, "Dragon"],
+    [4950, 10400, "Baron"],
+  ]) {
+    svg.append(svgEl("circle", { cx: mx(gx), cy: my(gy), r: 13, class: "map-pit" }));
+    const t = svgEl("text", { x: mx(gx), y: my(gy) + 26, "text-anchor": "middle", class: "map-label" });
+    t.textContent = label;
+    svg.append(t);
+  }
+  const you = svgEl("text", { x: mx(1300), y: my(1300) + 44, "text-anchor": "middle", class: "map-label" });
+  you.textContent = "You";
+  svg.append(you);
+}
+
+function renderMap() {
+  if (!mapEvents) return;
+  const { events, games } = mapEvents;
+  const points = events.filter(
+    (e) => e.type === mapFilter.type && e.minute >= mapFilter.from && e.minute < mapFilter.to
+  );
+
+  // bin into a grid
+  const cells = new Map();
+  for (const e of points) {
+    const i = Math.min(GRID - 1, Math.floor((e.x / MAP_MAX) * GRID));
+    const j = Math.min(GRID - 1, Math.floor((e.y / MAP_MAX) * GRID));
+    const key = `${i},${j}`;
+    cells.set(key, (cells.get(key) ?? 0) + 1);
+  }
+  const max = Math.max(1, ...cells.values());
+
+  const svg = svgEl("svg", { viewBox: "0 0 512 512", role: "img" });
+  svg.setAttribute("aria-label", `${mapFilter.type} positions across ${games} games`);
+  riftBase(svg);
+
+  const cell = 512 / GRID;
+  for (const [key, count] of cells) {
+    const [i, j] = key.split(",").map(Number);
+    const step = Math.max(1, Math.ceil((count / max) * 6));
+    const rect = svgEl("rect", {
+      x: i * cell,
+      y: 512 - (j + 1) * cell,
+      width: cell,
+      height: cell,
+      fill: `var(--heat-${step})`,
+      "fill-opacity": 0.34 + (count / max) * 0.5,
+      class: "map-cell",
+    });
+    const zone = zoneName((i + 0.5) * (MAP_MAX / GRID), (j + 0.5) * (MAP_MAX / GRID));
+    attachTooltip(rect, `<b>${count} ${mapFilter.type}${count === 1 ? "" : "s"}</b>${zone}`);
+    svg.append(rect);
+  }
+
+  const chart = $("#map-chart");
+  chart.classList.add("chart");
+  chart.replaceChildren(svg);
+
+  // zone ranking
+  const byZone = {};
+  for (const e of points) byZone[e.zone] = (byZone[e.zone] ?? 0) + 1;
+  const ranked = Object.entries(byZone).sort((a, b) => b[1] - a[1]);
+  const total = points.length || 1;
+  $("#map-zones").innerHTML = ranked.length
+    ? ranked
+        .map(([zone, count]) => {
+          const pct = Math.round((count / total) * 100);
+          return `<div class="zone-row">
+            <div class="zone-name">${zone}</div>
+            <div class="zone-bar"><div style="width:${pct}%"></div></div>
+            <div class="zone-count">${count} <span class="muted">${pct}%</span></div>
+          </div>`;
+        })
+        .join("")
+    : `<p class="muted">No ${mapFilter.type}s in this window.</p>`;
+
+  $("#map-sub").textContent =
+    `${points.length} ${mapFilter.type}${points.length === 1 ? "" : "s"} across ${games} cached ranked games` +
+    `${mapFilter.to < 99 || mapFilter.from > 0 ? ` (minutes ${mapFilter.from}–${mapFilter.to === 99 ? "end" : mapFilter.to})` : ""}. Red-side games are mirrored so you're always bottom-left.`;
+
+  $("#map-legend").innerHTML =
+    `<span class="muted">Fewer</span>` +
+    [1, 2, 3, 4, 5, 6].map((s) => `<i style="background:var(--heat-${s})"></i>`).join("") +
+    `<span class="muted">More (max ${max} in one cell)</span>`;
+}
+
+// Mirrors src/heatmap.js zoneOf so tooltips can name a cell client-side.
+function zoneName(x, y) {
+  const nx = x / MAP_MAX, ny = y / MAP_MAX;
+  if (nx < 0.15 && ny < 0.15) return "Your base";
+  if (nx > 0.85 && ny > 0.85) return "Enemy base";
+  if (Math.abs(nx - ny) / Math.SQRT2 < 0.06) return "Mid lane";
+  if (nx < 0.12 || ny > 0.88) return "Top lane";
+  if (ny < 0.12 || nx > 0.88) return "Bot lane";
+  if (Math.abs(nx + ny - 1) / Math.SQRT2 < 0.07) return "River";
+  return `${nx + ny > 1 ? "Enemy" : "Your"} ${ny > nx ? "top-side" : "bot-side"} jungle`;
+}
+
+document.querySelectorAll("#map-type .seg-btn").forEach((btn) =>
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#map-type .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+    mapFilter.type = btn.dataset.type;
+    renderMap();
+  })
+);
+document.querySelectorAll("#map-time .seg-btn").forEach((btn) =>
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#map-time .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+    mapFilter.from = Number(btn.dataset.from);
+    mapFilter.to = Number(btn.dataset.to);
+    renderMap();
+  })
+);
+
+async function loadMap() {
+  if (mapEvents) return;
+  try {
+    mapEvents = await (await fetch("/api/heatmap")).json();
+    renderMap();
+  } catch {
+    $("#map-sub").textContent = "Couldn't load positional data.";
+  }
+}
+
 // --- goal: challenger ADC benchmark -----------------------------------------
 const GOAL_METRICS = [
   { key: "csPerMin", you: (a) => a.avgCsPerMin, label: "CS / min", digits: 1, better: "higher" },
@@ -544,9 +693,10 @@ function stopChampSelectPolling() {
 }
 
 document.querySelectorAll(".tab").forEach((btn) =>
-  btn.addEventListener("click", () =>
-    btn.dataset.tab === "live" ? startChampSelectPolling() : stopChampSelectPolling()
-  )
+  btn.addEventListener("click", () => {
+    btn.dataset.tab === "live" ? startChampSelectPolling() : stopChampSelectPolling();
+    if (btn.dataset.tab === "map") loadMap();
+  })
 );
 
 async function streamSse(url, body, onText) {
