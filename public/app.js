@@ -273,10 +273,38 @@ function renderMatches(games) {
           <span>Vision <b>${g.visionPerMin}</b>/min</span>
           ${diffTxt}
         </div>
-        <div class="when">${g.win ? "Victory" : "Defeat"}<br>${fmtWhen(g.endedAt)}</div>
-      </div>`;
+        <div class="when">${g.win ? "Victory" : "Defeat"}<br>${fmtWhen(g.endedAt)}
+          <button class="ghost small analyze-btn" data-match="${g.matchId}">Analyze</button>
+        </div>
+      </div>
+      <article class="postgame coach-output hidden" id="pg-${g.matchId}"></article>`;
     })
     .join("");
+
+  document.querySelectorAll(".analyze-btn").forEach((btn) =>
+    btn.addEventListener("click", () => runPostGame(btn.dataset.match, btn))
+  );
+}
+
+// --- post-game review -------------------------------------------------------
+async function runPostGame(matchId, btn) {
+  const out = $(`#pg-${matchId}`);
+  out.classList.remove("hidden");
+  btn.disabled = true;
+  btn.textContent = "Analyzing…";
+  out.innerHTML = `<p class="muted">Reading the timeline — lane curve, every death, objectives…</p>`;
+  let buffer = "";
+  try {
+    await streamSse("/api/postgame", { matchId }, (delta) => {
+      buffer += delta;
+      out.innerHTML = renderMarkdown(buffer);
+    });
+  } catch (err) {
+    out.innerHTML = `<p style="color:var(--critical)">${err.message}</p>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Analyze";
+  }
 }
 
 // --- minimal markdown rendering for coach output --------------------------
@@ -666,6 +694,7 @@ function renderChampSelect(state) {
 
   statusEl.textContent = `In champ select — ${state.phase ?? "draft"} phase${state.myPosition ? ` · you are ${state.myPosition}` : ""}`;
   adviceBtn.classList.remove("hidden");
+  $("#cs-auto-wrap").classList.remove("hidden");
 
   const names = (ids) => ids.map((id) => championName(id));
   const draft = {
@@ -698,6 +727,8 @@ function renderChampSelect(state) {
     })
     .join("");
 
+  maybeAutoAdvise(draft);
+
   out.innerHTML = `
     <div class="cs-grid">
       <div>
@@ -713,10 +744,42 @@ function renderChampSelect(state) {
     </div>`;
 }
 
+// Auto-advice: re-runs when the draft materially changes, with a cooldown and
+// a per-draft cap so a 3-second poll can't spam the API.
+let lastAdvisedSignature = null;
+let lastAdviseAt = 0;
+let adviseCount = 0;
+let advising = false;
+const ADVISE_COOLDOWN_MS = 15000;
+const MAX_ADVICE_PER_DRAFT = 4;
+
+function draftSignature(draft) {
+  return JSON.stringify([draft.enemyPicks, draft.allyBans, draft.enemyBans, draft.myPickOrIntent]);
+}
+
+function maybeAutoAdvise(draft) {
+  if (!$("#cs-auto").checked || advising) return;
+  // Nothing revealed yet — advice would be generic. Wait for a pick or ban.
+  if (!draft.enemyPicks.length && !draft.allyBans.length && !draft.enemyBans.length) return;
+  const sig = draftSignature(draft);
+  if (sig === lastAdvisedSignature) return;
+  if (Date.now() - lastAdviseAt < ADVISE_COOLDOWN_MS) return;
+  if (adviseCount >= MAX_ADVICE_PER_DRAFT) return;
+  lastAdvisedSignature = sig;
+  lastAdviseAt = Date.now();
+  adviseCount += 1;
+  runDraftAdvice(true);
+}
+
 async function pollChampSelect() {
   try {
     await loadChampionMap();
     const state = await (await fetch("/api/champselect")).json();
+    if (state.status !== "in_champselect") {
+      // reset so the next draft starts fresh
+      lastAdvisedSignature = null;
+      adviseCount = 0;
+    }
     renderChampSelect(state);
   } catch {}
 }
@@ -767,23 +830,34 @@ async function streamSse(url, body, onText) {
   }
 }
 
-$("#cs-advice-btn").addEventListener("click", async () => {
+async function runDraftAdvice(auto = false) {
+  if (advising || !csDraft) return;
+  advising = true;
   const btn = $("#cs-advice-btn");
   const out = $("#cs-advice");
   btn.disabled = true;
-  btn.textContent = "Reading draft…";
+  btn.textContent = auto ? "Auto-reading draft…" : "Reading draft…";
   let buffer = "";
   try {
     await streamSse("/api/champselect/advice", { draft: csDraft }, (delta) => {
       buffer += delta;
-      out.innerHTML = renderMarkdown(buffer);
+      out.innerHTML =
+        `<div class="advice-stamp muted">${auto ? "Auto" : "Manual"} · ${new Date().toLocaleTimeString()}</div>` +
+        renderMarkdown(buffer);
     });
   } catch (err) {
     out.innerHTML = `<p style="color:var(--critical)">${err.message}</p>`;
   } finally {
+    advising = false;
     btn.disabled = false;
     btn.textContent = "Coach the draft";
   }
+}
+
+$("#cs-advice-btn").addEventListener("click", () => {
+  lastAdviseAt = Date.now();
+  lastAdvisedSignature = csDraft ? draftSignature(csDraft) : null;
+  runDraftAdvice(false);
 });
 
 // --- live game scout --------------------------------------------------------

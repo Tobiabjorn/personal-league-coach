@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 import * as riot from "./src/riot.js";
 import { summarizeMatch, aggregate, laneMatchups, banPriorities } from "./src/stats.js";
 import { getChampSelect } from "./src/lcu.js";
-import { hasAnthropicKey, streamCoaching, streamPickAdvice } from "./src/coach.js";
+import { hasAnthropicKey, streamCoaching, streamPickAdvice, streamPostGame } from "./src/coach.js";
+import { buildGameReport } from "./src/postgame.js";
 import { loadFocus, clearFocus, generateFocus, computeProgress } from "./src/focus.js";
 import { loadBenchmark, buildBenchmark, benchmarkJob } from "./src/benchmark.js";
 import { positionalEvents } from "./src/heatmap.js";
@@ -291,6 +292,59 @@ app.post("/api/champselect/advice", async (req, res) => {
         matchups: laneMatchups(games),
         banSuggestions: banPriorities(games),
         aggregates: aggregate(games),
+      },
+      (delta) => res.write(`data: ${JSON.stringify({ text: delta })}\n\n`)
+    );
+    if (final.stop_reason === "refusal") {
+      res.write(`data: ${JSON.stringify({ error: "The model declined this request." })}\n\n`);
+    }
+    res.write("data: [DONE]\n\n");
+    res.end();
+  } catch (err) {
+    if (res.headersSent) {
+      res.write(`data: ${JSON.stringify({ error: err.message })}\n\n`);
+      res.end();
+    } else {
+      sendError(res, err);
+    }
+  }
+});
+
+// Post-game review of a single match (defaults to the most recent ranked game).
+app.post("/api/postgame", async (req, res) => {
+  if (!hasAnthropicKey()) {
+    return res.status(400).json({ error: "ANTHROPIC_API_KEY is not set in .env" });
+  }
+  try {
+    const account = await riot.getAccount();
+    let matchId = req.body?.matchId;
+    if (!matchId) {
+      [matchId] = await riot.getMatchIds(account.puuid, { count: 1, queue: 420 });
+    }
+    if (!matchId) return res.status(404).json({ error: "No ranked games found." });
+
+    const match = await riot.getMatch(matchId);
+    let timeline = null;
+    try {
+      timeline = await riot.getTimeline(matchId);
+    } catch {}
+    const report = buildGameReport(match, timeline, account.puuid);
+    if (!report) return res.status(404).json({ error: "Couldn't build a report for that match." });
+
+    const { games } = await loadGames(20);
+    const focusDoc = await loadFocus();
+
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.flushHeaders();
+    res.write(`data: ${JSON.stringify({ meta: { matchId, champion: report.champion, win: report.win } })}\n\n`);
+
+    const final = await streamPostGame(
+      {
+        report,
+        aggregates: aggregate(games),
+        benchmark: await loadBenchmark(),
+        focus: focusDoc,
       },
       (delta) => res.write(`data: ${JSON.stringify({ text: delta })}\n\n`)
     );

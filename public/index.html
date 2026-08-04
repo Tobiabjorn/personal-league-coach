@@ -132,7 +132,12 @@
             <h2>Champ select coach</h2>
             <p class="muted" id="cs-status">Checks your League client automatically while this tab is open.</p>
           </div>
-          <button id="cs-advice-btn" class="primary hidden">Coach the draft</button>
+          <div class="cs-actions">
+            <label id="cs-auto-wrap" class="toggle hidden">
+              <input type="checkbox" id="cs-auto" checked> Auto-coach
+            </label>
+            <button id="cs-advice-btn" class="primary hidden">Coach the draft</button>
+          </div>
         </div>
         <div id="cs-output"></div>
         <article id="cs-advice" class="coach-output"></article>

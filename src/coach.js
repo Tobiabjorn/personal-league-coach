@@ -41,6 +41,61 @@ Give a quick, decisive draft read in Markdown, under 150 words:
 - **Watch out:** one sentence on the biggest threat the enemy picks reveal so far.
 Small samples are hints, not laws — say so when a record is only 1–2 games. No filler.`;
 
+const POSTGAME_PROMPT = `You are a challenger-level League of Legends coach reviewing ONE ranked game for an
+Emerald ADC main (formerly Diamond). You get the full game report: the minute-by-minute lane curve vs
+their direct opponent (CS and gold diff), every death with its timestamp, map zone, and killer, their
+kills, objective timings, both scoreboards, and their season averages plus a live-sampled Challenger
+ADC benchmark for context.
+
+Write a post-game review in Markdown, under 350 words:
+
+**Verdict** — one or two sentences: did they play well, and did their play decide the result? Be
+honest both ways; a loss with a good individual game and a win with a sloppy one both happen.
+
+**The turning points** — 2–3 specific moments from the data, each with a timestamp. Use the lane
+curve and death list: e.g. "you were +12 CS at 10 min, then died at 11:40 in river to Kayn and the
+gold lead flipped". Name the actual champions and zones. This section is the heart of the review.
+
+**What to do differently** — 2–3 concrete, repeatable rules that would have changed those moments.
+Not "play safer" — say what to do, when, and where.
+
+Ground every claim in the numbers provided. If a death cluster shares a zone or a time window, say
+so. If their team lost despite a good individual performance, say that plainly rather than inventing
+mistakes. Skip praise that isn't earned and skip filler.`;
+
+export async function streamPostGame({ report, aggregates, benchmark, focus }, onText) {
+  const client = new Anthropic();
+  const stream = client.beta.messages.stream({
+    model: "claude-opus-5",
+    max_tokens: 8000,
+    betas: ["server-side-fallback-2026-07-01"],
+    fallbacks: "default",
+    system: POSTGAME_PROMPT,
+    messages: [
+      {
+        role: "user",
+        content: JSON.stringify(
+          {
+            game: report,
+            yourSeasonAverages: aggregates,
+            challengerAdcBenchmark: benchmark?.metrics ?? null,
+            activeFocusGoals: focus?.focuses?.map((f) => ({
+              label: f.label,
+              metric: f.metric,
+              target: f.target,
+              direction: f.direction,
+            })) ?? null,
+          },
+          null,
+          2
+        ),
+      },
+    ],
+  });
+  stream.on("text", (delta) => onText(delta));
+  return stream.finalMessage();
+}
+
 export async function streamPickAdvice({ draft, matchups, banSuggestions, aggregates }, onText) {
   const client = new Anthropic();
   const stream = client.beta.messages.stream({

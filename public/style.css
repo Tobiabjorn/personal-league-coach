@@ -305,6 +305,22 @@ td.neg { color: var(--critical); }
 @media (max-width: 800px) { .cs-grid { grid-template-columns: 1fr; } }
 .cs-bans { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 #cs-advice { margin-top: 12px; }
+.cs-actions { display: flex; align-items: center; gap: 12px; }
+.toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); cursor: pointer; }
+.toggle input { accent-color: var(--series-1); }
+.advice-stamp { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 4px; }
+
+/* post-game review */
+.analyze-btn { margin-top: 6px; }
+.postgame {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-top: none;
+  border-radius: 0 0 12px 12px;
+  margin: -10px 0 10px;
+  padding: 4px 18px 14px;
+  max-width: none;
+}
 
 /* match list */
 .match {
