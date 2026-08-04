@@ -8,8 +8,10 @@ import { fileURLToPath } from "node:url";
 import * as riot from "./riot.js";
 
 const FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "data", "benchmark-challenger.json");
-const TARGET_MAINS = 10;
-const GAMES_PER_MAIN = 4;
+const TARGET_MAINS = 30;
+const GAMES_PER_MAIN = 5;
+const MAX_MATCHES = 120; // bounds build time on a rate-limited dev key
+const MAX_CANDIDATES = 150; // how far down the ladder to look for mains
 
 // Numeric champion ids for marksmen — used to qualify a player as an ADC main
 // from their top champion mastery.
@@ -89,7 +91,7 @@ export async function buildBenchmark() {
     // Phase 1: qualify ADC mains — at least 2 of their top-3 mastery champions
     // must be marksmen. One cheap request per candidate; cap the search.
     const mains = [];
-    for (const entry of candidates.slice(0, 60)) {
+    for (const entry of candidates.slice(0, MAX_CANDIDATES)) {
       if (mains.length >= TARGET_MAINS) break;
       try {
         const top = await riot.getTopMastery(entry.puuid, 3);
@@ -101,7 +103,7 @@ export async function buildBenchmark() {
         }
       } catch {}
     }
-    if (mains.length < 3) throw new Error("Couldn't find enough Challenger ADC mains — try again.");
+    if (mains.length < 5) throw new Error("Couldn't find enough Challenger ADC mains — try again.");
     const mainPuuids = new Set(mains);
 
     // Phase 2: their recent ranked games (deduped — mains often share lobbies).
@@ -114,11 +116,12 @@ export async function buildBenchmark() {
     }
 
     // Phase 3: harvest only the qualified mains' own bot-lane performances.
-    job.total = matchIds.size;
+    const ids = [...matchIds].slice(0, MAX_MATCHES);
+    job.total = ids.length;
     job.done = 0;
     job.note = null;
     const rows = [];
-    for (const id of matchIds) {
+    for (const id of ids) {
       try {
         const match = await riot.getMatchUncached(id);
         if ((match.info?.gameDuration ?? 0) >= 300) rows.push(...adcRows(match, mainPuuids));
