@@ -16,6 +16,7 @@
     <nav class="tabs" role="tablist">
       <button class="tab active" data-tab="overview">Overview</button>
       <button class="tab" data-tab="matches">Matches</button>
+      <button class="tab" data-tab="live">Live</button>
       <button class="tab" data-tab="coach">AI Coach</button>
     </nav>
   </header>
@@ -32,7 +33,28 @@
     </section>
 
     <section id="tab-overview" class="tab-panel">
+      <div class="panel" id="focus-panel">
+        <div class="coach-head">
+          <div>
+            <h2>Coach Focus</h2>
+            <p class="muted" id="focus-sub">Measurable goals for your next games — every game you play is scored against them.</p>
+          </div>
+          <div class="focus-actions">
+            <button id="focus-generate" class="primary">Set focus goals</button>
+            <button id="focus-clear" class="ghost hidden">Clear</button>
+          </div>
+        </div>
+        <div id="focus-list"></div>
+      </div>
       <div id="stat-tiles" class="tiles"></div>
+      <div class="panel" id="trends-panel">
+        <figcaption>Progression — last 10 games vs the 10 before</figcaption>
+        <div id="trends" class="trends"></div>
+      </div>
+      <figure class="panel">
+        <figcaption>LP over time <span class="muted">(snapshotted every time you open the dashboard)</span></figcaption>
+        <div id="chart-lp"></div>
+      </figure>
       <div class="charts">
         <figure class="panel">
           <figcaption>CS per minute — last games <span class="muted">(newest first, benchmark 7.5)</span></figcaption>
@@ -51,6 +73,19 @@
 
     <section id="tab-matches" class="tab-panel hidden">
       <div id="match-list"></div>
+    </section>
+
+    <section id="tab-live" class="tab-panel hidden">
+      <div class="panel">
+        <div class="coach-head">
+          <div>
+            <h2>Live game scout</h2>
+            <p class="muted">During loading screen or in game: everyone's champion and rank, plus your history against each enemy pick.</p>
+          </div>
+          <button id="live-btn" class="primary">Scan for live game</button>
+        </div>
+        <div id="live-output"></div>
+      </div>
     </section>
 
     <section id="tab-coach" class="tab-panel hidden">

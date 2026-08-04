@@ -3,6 +3,30 @@
 
 const round = (n, d = 1) => Math.round(n * 10 ** d) / 10 ** d;
 
+// Measurable per-game metrics a focus goal can target. `better` states which
+// direction is an improvement; `extract` pulls the value out of a game summary.
+export const METRICS = {
+  csPerMin: { label: "CS / min", unit: "", better: "higher", extract: (g) => g.csPerMin },
+  killParticipation: { label: "Kill participation", unit: "%", better: "higher", extract: (g) => g.killParticipation },
+  visionPerMin: { label: "Vision / min", unit: "", better: "higher", extract: (g) => g.visionPerMin },
+  damageShare: { label: "Damage share", unit: "%", better: "higher", extract: (g) => g.damageShare },
+  deaths: { label: "Deaths", unit: "", better: "lower", extract: (g) => g.deaths },
+  deathsBefore12: {
+    label: "Deaths before min 12", unit: "", better: "lower",
+    extract: (g) => (g.deathMinutes ?? []).filter((m) => m < 12).length,
+  },
+  csDiffAt14: { label: "CS diff @14", unit: "", better: "higher", extract: (g) => g.csDiffAt14 },
+  goldDiffAt14: { label: "Gold diff @14", unit: "", better: "higher", extract: (g) => g.goldDiffAt14 },
+  controlWards: { label: "Control wards bought", unit: "", better: "higher", extract: (g) => g.controlWards },
+  kda: { label: "KDA", unit: "", better: "higher", extract: (g) => g.kda },
+};
+
+export function metricAverage(metric, games) {
+  const values = games.map((g) => METRICS[metric]?.extract(g)).filter((v) => v != null);
+  if (!values.length) return null;
+  return round(values.reduce((s, v) => s + v, 0) / values.length, 2);
+}
+
 function timelineFacts(timeline, participantId) {
   if (!timeline) return {};
   const frames = timeline.info?.frames ?? [];
@@ -61,7 +85,21 @@ export function summarizeMatch(match, timeline, puuid) {
 
   const cs = me.totalMinionsKilled + me.neutralMinionsKilled;
 
+  const PING_FIELDS = [
+    "allInPings", "assistMePings", "baitPings", "basicPings", "commandPings",
+    "dangerPings", "enemyMissingPings", "enemyVisionPings", "getBackPings",
+    "holdPings", "needVisionPings", "onMyWayPings", "pushPings", "visionClearedPings",
+  ];
+  const pings = PING_FIELDS.reduce((s, f) => s + (me[f] ?? 0), 0);
+
   return {
+    soloKills: me.challenges?.soloKills ?? 0,
+    skillshotsDodged: me.challenges?.skillshotsDodged ?? null,
+    damageTakenShare: me.challenges?.damageTakenOnTeamPercentage != null
+      ? round(me.challenges.damageTakenOnTeamPercentage * 100, 0)
+      : null,
+    pings,
+    enemyChampions: info.participants.filter((p) => p.teamId !== me.teamId).map((p) => p.championName),
     matchId: match.metadata.matchId,
     endedAt: info.gameEndTimestamp,
     queueId: info.queueId,

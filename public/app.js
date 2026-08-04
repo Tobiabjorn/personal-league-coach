@@ -1,5 +1,38 @@
 const $ = (sel) => document.querySelector(sel);
 
+// --- champion icons (Riot Data Dragon CDN, no API key needed) --------------
+let ddVersion = "15.1.1"; // fallback; replaced by the live latest at boot
+async function loadDdragonVersion() {
+  try {
+    const versions = await (await fetch("https://ddragon.leagueoflegends.com/api/versions.json")).json();
+    ddVersion = versions[0];
+  } catch {}
+}
+// Match-v5 championName matches DDragon ids except a couple of legacy quirks.
+const DD_FIXES = { FiddleSticks: "Fiddlesticks" };
+
+// Spectator-v5 gives numeric champion ids — map them to DDragon ids/names.
+let champById = {};
+async function loadChampionMap() {
+  if (Object.keys(champById).length) return;
+  try {
+    const data = await (
+      await fetch(`https://ddragon.leagueoflegends.com/cdn/${ddVersion}/data/en_US/champion.json`)
+    ).json();
+    for (const c of Object.values(data.data)) champById[c.key] = c.id;
+  } catch {}
+}
+
+// Games loaded at boot, reused by the live scout for matchup history.
+let allGames = [];
+function champIcon(name, size = 32) {
+  if (!name) return "";
+  const id = DD_FIXES[name] ?? name;
+  return `<img class="champ-icon" width="${size}" height="${size}" alt=""
+    src="https://ddragon.leagueoflegends.com/cdn/${ddVersion}/img/champion/${id}.png"
+    onerror="this.style.display='none'">`;
+}
+
 // --- tabs -----------------------------------------------------------------
 document.querySelectorAll(".tab").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -79,6 +112,86 @@ function barChart(container, points, { benchmark, yLabel, tooltipFor }) {
   if (yLabel) svg.setAttribute("aria-label", yLabel);
 }
 
+function lineChart(container, points, { tooltipFor }) {
+  const W = 960, H = 200, padL = 44, padB = 20, padT = 10, padR = 12;
+  if (points.length < 2) {
+    container.innerHTML = `<p class="muted">Not enough snapshots yet — LP history builds up as you keep using the dashboard.</p>`;
+    return;
+  }
+  const values = points.map((p) => p.value);
+  const min = Math.min(...values) - 20, max = Math.max(...values) + 20;
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, role: "img" });
+  const x = (i) => padL + (i / (points.length - 1)) * (W - padL - padR);
+  const y = (v) => padT + (H - padT - padB) * (1 - (v - min) / (max - min));
+
+  // gridlines at division boundaries (every 100 absolute LP)
+  for (let v = Math.ceil(min / 100) * 100; v <= max; v += 100) {
+    svg.append(svgEl("line", { x1: padL, x2: W - padR, y1: y(v), y2: y(v), class: "grid-line" }));
+    const label = svgEl("text", { x: padL - 6, y: y(v) + 3, "text-anchor": "end", class: "axis-label" });
+    label.textContent = divisionName(v);
+    svg.append(label);
+  }
+
+  const path = points.map((p, i) => `${i ? "L" : "M"}${x(i)},${y(p.value)}`).join(" ");
+  svg.append(svgEl("path", { d: path, fill: "none", stroke: "var(--series-1)", "stroke-width": 2 }));
+  points.forEach((p, i) => {
+    const dot = svgEl("circle", { cx: x(i), cy: y(p.value), r: 4, fill: "var(--series-1)" });
+    attachTooltip(dot, tooltipFor(p));
+    svg.append(dot);
+  });
+
+  container.classList.add("chart");
+  container.replaceChildren(svg);
+}
+
+const TIERS = ["IRON", "BRONZE", "SILVER", "GOLD", "PLATINUM", "EMERALD", "DIAMOND", "MASTER", "GRANDMASTER", "CHALLENGER"];
+const DIVS = { IV: 0, III: 1, II: 2, I: 3 };
+function absLp(s) {
+  const t = TIERS.indexOf(s.tier);
+  return t * 400 + (DIVS[s.division] ?? 0) * 100 + s.lp;
+}
+function divisionName(abs) {
+  const t = TIERS[Math.floor(abs / 400)] ?? "?";
+  const d = ["IV", "III", "II", "I"][Math.floor((abs % 400) / 100)] ?? "";
+  return `${t.slice(0, 1)}${t.slice(1, 3).toLowerCase()} ${d}`;
+}
+
+const TREND_METRICS = [
+  { key: "csPerMin", label: "CS/min", better: "higher", digits: 1 },
+  { key: "killParticipation", label: "KP%", better: "higher", digits: 0 },
+  { key: "visionPerMin", label: "Vision/min", better: "higher", digits: 2 },
+  { key: "deaths", label: "Deaths", better: "lower", digits: 1 },
+  { key: "kda", label: "KDA", better: "higher", digits: 1 },
+  { key: "damageShare", label: "DMG share%", better: "higher", digits: 0 },
+];
+
+function renderTrends(games) {
+  const panel = $("#trends-panel");
+  if (games.length < 14) {
+    panel.classList.add("hidden");
+    return;
+  }
+  const half = Math.floor(games.length / 2);
+  const recent = games.slice(0, half), previous = games.slice(half, half * 2);
+  const avg = (list, key) => {
+    const v = list.map((g) => g[key]).filter((x) => x != null);
+    return v.reduce((s, x) => s + x, 0) / (v.length || 1);
+  };
+  $("#trends").innerHTML = TREND_METRICS.map((m) => {
+    const now = avg(recent, m.key), before = avg(previous, m.key);
+    const delta = now - before;
+    const improving = m.better === "higher" ? delta > 0 : delta < 0;
+    const flat = Math.abs(delta) < 0.005;
+    const arrow = flat ? "→" : delta > 0 ? "↑" : "↓";
+    const cls = flat ? "" : improving ? "up" : "down";
+    return `<div class="trend ${cls}">
+      <div class="label">${m.label}</div>
+      <div class="value">${now.toFixed(m.digits)} <span class="arrow">${arrow}</span></div>
+      <div class="sub">was ${before.toFixed(m.digits)}</div>
+    </div>`;
+  }).join("");
+}
+
 // --- rendering ------------------------------------------------------------
 function tile(label, value, sub = "", dir = "") {
   return `<div class="tile"><div class="label">${label}</div><div class="value ${dir}">${value}</div><div class="sub">${sub}</div></div>`;
@@ -131,7 +244,7 @@ function renderOverview(data, rankText) {
     <tbody>${a.champions
       .map(
         (c) =>
-          `<tr><td>${c.champion}</td><td>${c.games}</td><td>${c.winrate}%</td><td>${c.kda}</td><td>${c.csPerMin}</td></tr>`
+          `<tr><td><span class="champ-cell">${champIcon(c.champion, 28)}${c.champion}</span></td><td>${c.games}</td><td>${c.winrate}%</td><td>${c.kda}</td><td>${c.csPerMin}</td></tr>`
       )
       .join("")}</tbody>
   </table>`;
@@ -148,7 +261,10 @@ function renderMatches(games) {
       const diffTxt = diff == null ? "" : `<span>CS@14 <b>${diff > 0 ? "+" : ""}${diff}</b></span>`;
       return `<div class="match ${g.win ? "win" : "loss"}">
         <div class="edge"></div>
-        <div><div class="champ">${g.champion}</div><div class="vs">vs ${g.opponentChampion ?? "?"} · ${g.minutes} min</div></div>
+        <div class="champ-block">
+          ${champIcon(g.champion, 40)}
+          <div><div class="champ">${g.champion}</div><div class="vs">vs ${champIcon(g.opponentChampion, 16)} ${g.opponentChampion ?? "?"} · ${g.minutes} min</div></div>
+        </div>
         <div class="stats">
           <span><b>${g.kills}/${g.deaths}/${g.assists}</b> (${g.kda} KDA)</span>
           <span>CS <b>${g.csPerMin}</b>/min</span>
@@ -188,6 +304,169 @@ function renderMarkdown(md) {
   if (inList) html += "</ul>";
   return html;
 }
+
+// --- live game scout --------------------------------------------------------
+function matchupHistory(champName) {
+  const lane = allGames.filter((g) => g.opponentChampion === champName);
+  const anywhere = allGames.filter((g) => (g.enemyChampions ?? []).includes(champName));
+  const record = (list) => `${list.filter((g) => g.win).length}W–${list.filter((g) => !g.win).length}L`;
+  const csDiff = lane.map((g) => g.csDiffAt14).filter((v) => v != null);
+  const avgDiff = csDiff.length ? (csDiff.reduce((s, v) => s + v, 0) / csDiff.length).toFixed(0) : null;
+  return { laneGames: lane.length, laneRecord: record(lane), avgCsDiff: avgDiff, faced: anywhere.length, facedRecord: record(anywhere) };
+}
+
+function rankText(solo) {
+  if (!solo) return "Unranked";
+  const wr = solo.wins + solo.losses ? Math.round((solo.wins / (solo.wins + solo.losses)) * 100) : 0;
+  return `${solo.tier} ${solo.rank} · ${solo.leaguePoints} LP · ${wr}% WR`;
+}
+
+$("#live-btn").addEventListener("click", async () => {
+  const btn = $("#live-btn");
+  const out = $("#live-output");
+  btn.disabled = true;
+  btn.textContent = "Scanning…";
+  out.innerHTML = `<p class="muted">Looking for a live game and pulling everyone's ranks (~15s)…</p>`;
+  try {
+    await loadChampionMap();
+    const live = await (await fetch("/api/live?scout=1")).json();
+    if (live.error) throw new Error(live.error);
+    if (!live.inGame) {
+      out.innerHTML = `<p class="muted">You're not in a game right now. Hit scan during loading screen — by the time you're on the rift, the scout is ready.</p>`;
+      return;
+    }
+    const myTeam = live.participants.find((p) => p.puuid === live.me)?.teamId;
+    const side = (teamId, title) => {
+      const players = live.participants.filter((p) => p.teamId === teamId);
+      const rows = players
+        .map((p) => {
+          const name = champById[p.championId] ?? `#${p.championId}`;
+          const isMe = p.puuid === live.me;
+          const isEnemy = teamId !== myTeam;
+          const h = isEnemy ? matchupHistory(name) : null;
+          const hist = h
+            ? h.laneGames
+              ? `lane: ${h.laneRecord}${h.avgCsDiff != null ? ` · CS@14 ${h.avgCsDiff > 0 ? "+" : ""}${h.avgCsDiff}` : ""}`
+              : h.faced
+                ? `faced ${h.faced}×: ${h.facedRecord}`
+                : `<span class="muted">no history</span>`
+            : "";
+          return `<div class="live-row ${isMe ? "me" : ""}">
+            ${champIcon(name, 36)}
+            <div class="live-champ">${name}${isMe ? " <span class='muted'>(you)</span>" : ""}</div>
+            <div class="live-rank">${rankText(p.solo)}</div>
+            <div class="live-hist">${hist}</div>
+          </div>`;
+        })
+        .join("");
+      return `<h3 class="live-team">${title}</h3>${rows}`;
+    };
+    out.innerHTML =
+      side(myTeam, "Your team") + side(myTeam === 100 ? 200 : 100, "Enemy team");
+  } catch (err) {
+    out.innerHTML = `<p style="color:var(--critical)">${err.message}</p>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Scan for live game";
+  }
+});
+
+// --- LP history -------------------------------------------------------------
+async function loadLpChart() {
+  try {
+    const { history } = await (await fetch("/api/rank-history")).json();
+    const points = history.map((s) => ({
+      value: absLp(s),
+      s,
+    }));
+    lineChart($("#chart-lp"), points, {
+      tooltipFor: (p) =>
+        `<b>${p.s.tier} ${p.s.division} · ${p.s.lp} LP</b>${new Date(p.s.at).toLocaleString()} · ${p.s.wins}W ${p.s.losses}L`,
+    });
+  } catch {}
+}
+
+// --- coach focus ----------------------------------------------------------
+function fmtTarget(f) {
+  return `${f.direction === "at_most" ? "≤" : "≥"} ${f.target}${f.unit}`;
+}
+
+function renderFocus(focus) {
+  const list = $("#focus-list");
+  const clearBtn = $("#focus-clear");
+  const genBtn = $("#focus-generate");
+  if (!focus) {
+    list.innerHTML = `<p class="muted">No focus set yet. Generate goals from your current stats — then go play, and this panel tracks whether each game hit them.</p>`;
+    clearBtn.classList.add("hidden");
+    genBtn.textContent = "Set focus goals";
+    return;
+  }
+  clearBtn.classList.remove("hidden");
+  genBtn.textContent = "Regenerate";
+  const since = new Date(focus.createdAt).toLocaleDateString();
+  $("#focus-sub").textContent = `Set ${since} — games played since then are scored against each goal.`;
+
+  list.innerHTML = focus.focuses
+    .map((f) => {
+      const played = f.gamesSince.length;
+      const dots = f.gamesSince
+        .slice(0, 15)
+        .map(
+          (g) =>
+            `<span class="dot ${g.hit ? "hit" : g.hit === false ? "miss" : ""}"
+               title="${g.champion} (${g.win ? "W" : "L"}): ${g.value ?? "–"}"></span>`
+        )
+        .join("");
+      const trend =
+        f.currentAvg == null
+          ? `<span class="muted">no games yet</span>`
+          : `${f.baseline ?? "–"} → <b>${f.currentAvg}</b>${f.unit} · hit ${f.hitRate}% of ${played}`;
+      return `<div class="focus-item">
+        <div class="focus-main">
+          <div class="focus-label">${f.label} <span class="focus-target">${f.metricLabel} ${fmtTarget(f)}</span></div>
+          <div class="focus-rationale muted">${f.rationale}</div>
+        </div>
+        <div class="focus-progress">
+          <div class="dots">${dots}</div>
+          <div class="focus-trend">${trend}</div>
+        </div>
+      </div>`;
+    })
+    .join("");
+}
+
+async function loadFocusPanel() {
+  try {
+    const { focus } = await (await fetch("/api/focus")).json();
+    renderFocus(focus);
+  } catch {
+    renderFocus(null);
+  }
+}
+
+$("#focus-generate").addEventListener("click", async () => {
+  const btn = $("#focus-generate");
+  btn.disabled = true;
+  btn.textContent = "Analyzing…";
+  try {
+    const res = await fetch("/api/focus/generate", { method: "POST" });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error || "Failed to generate focus");
+    renderFocus(body.focus);
+  } catch (err) {
+    $("#focus-list").innerHTML = `<p style="color:var(--critical)">${err.message}</p>`;
+  } finally {
+    btn.disabled = false;
+    if (btn.textContent === "Analyzing…") btn.textContent = "Set focus goals";
+  }
+});
+
+$("#focus-clear").addEventListener("click", async () => {
+  await fetch("/api/focus", { method: "DELETE" });
+  $("#focus-sub").textContent =
+    "Measurable goals for your next games — every game you play is scored against them.";
+  renderFocus(null);
+});
 
 // --- coach ----------------------------------------------------------------
 $("#coach-btn").addEventListener("click", async () => {
@@ -259,8 +538,11 @@ async function boot() {
     $("#progress-bar").style.width = `${pct}%`;
   }, 1200);
 
+  if (!config.anthropicKeySet) $("#focus-generate").classList.add("hidden");
+
   try {
-    const [summoner, matches] = await Promise.all([
+    const [, summoner, matches] = await Promise.all([
+      loadDdragonVersion(),
       fetch("/api/summoner").then((r) => r.json()),
       fetch("/api/matches?count=20").then(async (r) => {
         if (!r.ok) throw new Error((await r.json()).error || "Failed to load matches");
@@ -274,8 +556,12 @@ async function boot() {
       : "Unranked";
     $("#rank-badge").textContent = rankText;
 
+    allGames = matches.games;
     renderOverview(matches, rankText);
+    renderTrends(matches.games);
     renderMatches(matches.games);
+    loadFocusPanel();
+    loadLpChart();
   } catch (err) {
     $("#loading-msg").textContent = `Error: ${err.message}`;
     $("#loading-msg").style.color = "var(--critical)";

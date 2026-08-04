@@ -28,6 +28,12 @@ Open http://localhost:3131.
 - **Overview** — winrate, streak, CS/min vs. benchmark, KP%, vision/min, death-timing histogram,
   champion pool table.
 - **Matches** — per-game breakdown incl. lane CS diff at 14 min (from match timelines).
+- **Coach Focus** — Claude sets 2–3 measurable goals (e.g. "≤1 death before min 12") with a
+  baseline; every game you play afterward is scored against them so improvement is visible.
+- **Progression** — last-10 vs previous-10 trend chips, plus an LP-over-time chart built from
+  rank snapshots taken whenever the dashboard is opened (Riot offers no rank history API).
+- **Live** — during loading screen: everyone's champion and solo-queue rank (Spectator-v5),
+  plus your historical record against each enemy pick.
 - **AI Coach** — Claude (Opus 5) reads your last 20 ranked games and streams back a focused
   coaching report: biggest issue, findings grounded in your numbers, drills for the week, and
   champion pool advice.

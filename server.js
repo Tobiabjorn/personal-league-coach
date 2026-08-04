@@ -1,10 +1,12 @@
 import "dotenv/config";
 import express from "express";
+import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as riot from "./src/riot.js";
 import { summarizeMatch, aggregate } from "./src/stats.js";
 import { hasAnthropicKey, streamCoaching } from "./src/coach.js";
+import { loadFocus, clearFocus, generateFocus, computeProgress } from "./src/focus.js";
 
 const app = express();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -12,6 +14,25 @@ app.use(express.static(path.join(__dirname, "public")));
 app.use(express.json());
 
 const QUEUE_NAMES = { 420: "Ranked Solo/Duo", 440: "Ranked Flex" };
+
+// Shared loader: last N ranked games with derived stats (cache-backed).
+async function loadGames(count, queue = 420) {
+  const account = await riot.getAccount();
+  const ids = await riot.getMatchIds(account.puuid, { count, queue });
+  const games = [];
+  for (const id of ids) {
+    const match = await riot.getMatch(id);
+    let timeline = null;
+    try {
+      timeline = await riot.getTimeline(id);
+    } catch {
+      // Timeline is enrichment only — a failed fetch shouldn't sink the game.
+    }
+    const summary = summarizeMatch(match, timeline, account.puuid);
+    if (summary) games.push(summary);
+  }
+  return { account, games };
+}
 
 function sendError(res, err) {
   const status = err.status && err.status >= 400 && err.status < 600 ? err.status : 500;
@@ -26,13 +47,49 @@ app.get("/api/config", (req, res) => {
   });
 });
 
+// Riot exposes no rank history, so we build our own: every time rank is
+// fetched and has changed, append a snapshot to data/rank-history.json.
+const RANK_FILE = path.join(__dirname, "data", "rank-history.json");
+async function snapshotRank(entries) {
+  const solo = entries.find((e) => e.queueType === "RANKED_SOLO_5x5");
+  if (!solo) return;
+  let history = [];
+  try {
+    history = JSON.parse(await fs.readFile(RANK_FILE, "utf8"));
+  } catch {}
+  const last = history[history.length - 1];
+  const current = {
+    at: Date.now(),
+    tier: solo.tier,
+    division: solo.rank,
+    lp: solo.leaguePoints,
+    wins: solo.wins,
+    losses: solo.losses,
+  };
+  if (last && last.tier === current.tier && last.division === current.division && last.lp === current.lp) {
+    return;
+  }
+  history.push(current);
+  await fs.mkdir(path.dirname(RANK_FILE), { recursive: true });
+  await fs.writeFile(RANK_FILE, JSON.stringify(history, null, 2));
+}
+
 app.get("/api/summoner", async (req, res) => {
   try {
     const account = await riot.getAccount();
     const entries = await riot.getLeagueEntries(account.puuid);
+    await snapshotRank(entries);
     res.json({ account, entries });
   } catch (err) {
     sendError(res, err);
+  }
+});
+
+app.get("/api/rank-history", async (req, res) => {
+  try {
+    res.json({ history: JSON.parse(await fs.readFile(RANK_FILE, "utf8")) });
+  } catch {
+    res.json({ history: [] });
   }
 });
 
@@ -43,21 +100,7 @@ app.get("/api/matches", async (req, res) => {
   try {
     const count = Math.min(Number(req.query.count) || 20, 40);
     const queue = Number(req.query.queue) || 420;
-    const account = await riot.getAccount();
-    const ids = await riot.getMatchIds(account.puuid, { count, queue });
-
-    const games = [];
-    for (const id of ids) {
-      const match = await riot.getMatch(id);
-      let timeline = null;
-      try {
-        timeline = await riot.getTimeline(id);
-      } catch {
-        // Timeline is enrichment only — a failed fetch shouldn't sink the game.
-      }
-      const summary = summarizeMatch(match, timeline, account.puuid);
-      if (summary) games.push(summary);
-    }
+    const { games } = await loadGames(count, queue);
 
     res.json({
       queue: QUEUE_NAMES[queue] ?? `Queue ${queue}`,
@@ -69,11 +112,35 @@ app.get("/api/matches", async (req, res) => {
   }
 });
 
+// Live game via Spectator-v5. With ?scout=1 each player's solo-queue rank is
+// looked up too (10 throttled requests ≈ 15s — fine during loading screen).
 app.get("/api/live", async (req, res) => {
   try {
     const account = await riot.getAccount();
     const game = await riot.getActiveGame(account.puuid);
-    res.json({ inGame: Boolean(game), game });
+    if (!game) return res.json({ inGame: false });
+
+    let participants = game.participants ?? [];
+    if (req.query.scout) {
+      participants = await Promise.all(
+        participants.map(async (p) => {
+          try {
+            const entries = await riot.getLeagueEntries(p.puuid);
+            const solo = entries.find((e) => e.queueType === "RANKED_SOLO_5x5");
+            return { ...p, solo: solo ?? null };
+          } catch {
+            return { ...p, solo: null };
+          }
+        })
+      );
+    }
+    res.json({
+      inGame: true,
+      gameLength: game.gameLength,
+      queueId: game.gameQueueConfigId,
+      me: account.puuid,
+      participants,
+    });
   } catch (err) {
     sendError(res, err);
   }
@@ -85,21 +152,9 @@ app.post("/api/coach", async (req, res) => {
     return res.status(400).json({ error: "ANTHROPIC_API_KEY is not set in .env" });
   }
   try {
-    const account = await riot.getAccount();
-    const entries = await riot.getLeagueEntries(account.puuid);
     const count = Math.min(Number(req.body?.count) || 20, 40);
-    const ids = await riot.getMatchIds(account.puuid, { count, queue: 420 });
-
-    const games = [];
-    for (const id of ids) {
-      const match = await riot.getMatch(id);
-      let timeline = null;
-      try {
-        timeline = await riot.getTimeline(id);
-      } catch {}
-      const summary = summarizeMatch(match, timeline, account.puuid);
-      if (summary) games.push(summary);
-    }
+    const { account, games } = await loadGames(count);
+    const entries = await riot.getLeagueEntries(account.puuid);
 
     const solo = entries.find((e) => e.queueType === "RANKED_SOLO_5x5");
     const rank = solo
@@ -134,6 +189,39 @@ app.post("/api/coach", async (req, res) => {
       sendError(res, err);
     }
   }
+});
+
+// Coach Focus: measurable goals + progress on games played since they were set.
+app.get("/api/focus", async (req, res) => {
+  try {
+    const doc = await loadFocus();
+    if (!doc) return res.json({ focus: null });
+    const { games } = await loadGames(30);
+    res.json({ focus: computeProgress(doc, games) });
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+app.post("/api/focus/generate", async (req, res) => {
+  if (!hasAnthropicKey()) {
+    return res.status(400).json({ error: "ANTHROPIC_API_KEY is not set in .env" });
+  }
+  try {
+    const { account, games } = await loadGames(20);
+    const entries = await riot.getLeagueEntries(account.puuid);
+    const solo = entries.find((e) => e.queueType === "RANKED_SOLO_5x5");
+    const rank = solo ? { tier: solo.tier, division: solo.rank, lp: solo.leaguePoints } : null;
+    const doc = await generateFocus({ rank, aggregates: aggregate(games), games });
+    res.json({ focus: computeProgress(doc, games) });
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+app.delete("/api/focus", async (req, res) => {
+  await clearFocus();
+  res.json({ focus: null });
 });
 
 const port = process.env.PORT || 3131;
