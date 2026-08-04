@@ -337,6 +337,76 @@ async function loadMatchups() {
   } catch {}
 }
 
+// --- goal: challenger ADC benchmark -----------------------------------------
+const GOAL_METRICS = [
+  { key: "csPerMin", you: (a) => a.avgCsPerMin, label: "CS / min", digits: 1, better: "higher" },
+  { key: "kda", you: (a) => a.avgKda, label: "KDA", digits: 1, better: "higher" },
+  { key: "deaths", you: (a) => a.avgDeaths, label: "Deaths / game", digits: 1, better: "lower" },
+  { key: "killParticipation", you: (a) => a.avgKillParticipation, label: "Kill participation %", digits: 0, better: "higher" },
+  { key: "visionPerMin", you: (a) => a.avgVisionPerMin, label: "Vision / min", digits: 2, better: "higher" },
+  { key: "damageShare", you: (a) => a.avgDamageShare, label: "Damage share %", digits: 0, better: "higher" },
+  { key: "goldPerMin", you: (a) => a.avgGoldPerMin, label: "Gold / min", digits: 0, better: "higher" },
+];
+
+let goalTimer = null;
+
+function renderGoal(benchmark) {
+  const list = $("#goal-list");
+  const agg = window._agg;
+  if (!benchmark) {
+    list.innerHTML = `<p class="muted">No benchmark yet. Build one — it samples ~30 live Challenger games (~1 minute) and shows exactly where your numbers fall short of that level.</p>`;
+    return;
+  }
+  if (!agg) return;
+  $("#goal-sub").textContent =
+    `Your last ${agg.games} games vs. ${benchmark.sampleGames} Challenger EUW ADC performances (sampled ${new Date(benchmark.createdAt).toLocaleDateString()}).`;
+  $("#goal-build").textContent = "Resample";
+
+  list.innerHTML = GOAL_METRICS.map((m) => {
+    const you = m.you(agg);
+    const goal = benchmark.metrics[m.key];
+    if (you == null || goal == null) return "";
+    const max = Math.max(you, goal) || 1;
+    const closing = m.better === "lower" ? you <= goal : you >= goal;
+    const gap = m.better === "lower" ? you - goal : goal - you;
+    const gapTxt = closing
+      ? `<span class="pos-text">at Challenger level ✓</span>`
+      : `${gap.toFixed(m.digits)} to go`;
+    return `<div class="goal-row">
+      <div class="goal-label">${m.label}</div>
+      <div class="goal-bars">
+        <div class="goal-bar you" style="width:${(you / max) * 78}%"><span>${you.toFixed(m.digits)} you</span></div>
+        <div class="goal-bar target" style="width:${(goal / max) * 78}%"><span>${goal.toFixed(m.digits)} chall</span></div>
+      </div>
+      <div class="goal-gap ${closing ? "pos-text" : ""}">${gapTxt}</div>
+    </div>`;
+  }).join("");
+}
+
+async function loadGoal() {
+  try {
+    const { benchmark, job } = await (await fetch("/api/benchmark")).json();
+    const btn = $("#goal-build");
+    if (job.running) {
+      btn.disabled = true;
+      btn.textContent = `Sampling ${job.done}/${job.total}…`;
+      if (!goalTimer) goalTimer = setInterval(loadGoal, 4000);
+      return;
+    }
+    clearInterval(goalTimer);
+    goalTimer = null;
+    btn.disabled = false;
+    if (job.error) btn.textContent = "Failed — retry";
+    renderGoal(benchmark);
+  } catch {}
+}
+
+$("#goal-build").addEventListener("click", async () => {
+  await fetch("/api/benchmark/build", { method: "POST" });
+  if (!goalTimer) goalTimer = setInterval(loadGoal, 4000);
+  loadGoal();
+});
+
 // --- backfill ---------------------------------------------------------------
 let backfillTimer = null;
 async function pollBackfill() {
@@ -779,12 +849,14 @@ async function boot() {
     $("#rank-badge").textContent = rankText;
 
     allGames = matches.games;
+    window._agg = matches.aggregates;
     renderOverview(matches, rankText);
     renderTrends(matches.games);
     renderMatches(matches.games);
     loadFocusPanel();
     loadLpChart();
     loadMatchups();
+    loadGoal();
   } catch (err) {
     $("#loading-msg").textContent = `Error: ${err.message}`;
     $("#loading-msg").style.color = "var(--critical)";

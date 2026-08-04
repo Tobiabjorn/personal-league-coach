@@ -149,6 +149,16 @@ export async function getTimeline(matchId) {
   return timeline;
 }
 
+export async function getChallengerLeague() {
+  return riotFetch(platformUrl("/lol/league/v4/challengerleagues/by-queue/RANKED_SOLO_5x5"));
+}
+
+// Used for benchmark sampling — other players' games, deliberately NOT
+// written to the match cache so they never mix into the user's history.
+export async function getMatchUncached(matchId) {
+  return riotFetch(regionUrl(`/lol/match/v5/matches/${matchId}`));
+}
+
 export async function getActiveGame(puuid) {
   try {
     return await riotFetch(

@@ -203,6 +203,43 @@ button.ghost {
   .live-rank, .live-hist { grid-column: 2; }
 }
 
+/* goal benchmark */
+.goal-row {
+  display: grid;
+  grid-template-columns: 170px 1fr 130px;
+  gap: 14px;
+  align-items: center;
+  padding: 7px 0;
+  border-top: 1px solid var(--grid);
+}
+.goal-row:first-child { border-top: none; }
+.goal-label { font-size: 13px; color: var(--ink-2); }
+.goal-bars { display: grid; gap: 3px; }
+.goal-bar {
+  height: 18px;
+  border-radius: 4px;
+  min-width: 2px;
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.goal-bar span {
+  position: absolute;
+  left: calc(100% + 8px);
+  font-size: 11px;
+  white-space: nowrap;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.goal-bar.you { background: var(--series-1); }
+.goal-bar.target { background: var(--series-2); }
+.goal-gap { font-size: 13px; color: var(--ink-2); text-align: right; font-variant-numeric: tabular-nums; }
+.pos-text { color: var(--good-text); }
+@media (max-width: 700px) {
+  .goal-row { grid-template-columns: 1fr; gap: 6px; }
+  .goal-gap { text-align: left; }
+}
+
 /* matchups & champ select */
 .caption-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 button.ghost.small { padding: 5px 12px; font-size: 13px; }

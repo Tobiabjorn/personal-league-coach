@@ -64,12 +64,14 @@ export async function streamPickAdvice({ draft, matchups, banSuggestions, aggreg
  * Streams coaching advice. Calls onText(delta) for each text chunk.
  * Returns the final message once complete.
  */
-export async function streamCoaching({ rank, aggregates, games }, onText) {
+export async function streamCoaching({ rank, aggregates, games, benchmark }, onText) {
   const client = new Anthropic();
 
   const payload = {
     rank,
     aggregates,
+    // Live-sampled Challenger ADC averages, when the user has built them.
+    challengerAdcBenchmark: benchmark?.metrics ?? null,
     recentGames: games.map((g) => ({
       champion: g.champion,
       opponent: g.opponentChampion,

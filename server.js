@@ -8,6 +8,7 @@ import { summarizeMatch, aggregate, laneMatchups, banPriorities } from "./src/st
 import { getChampSelect } from "./src/lcu.js";
 import { hasAnthropicKey, streamCoaching, streamPickAdvice } from "./src/coach.js";
 import { loadFocus, clearFocus, generateFocus, computeProgress } from "./src/focus.js";
+import { loadBenchmark, buildBenchmark, benchmarkJob } from "./src/benchmark.js";
 
 const app = express();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -173,7 +174,7 @@ app.post("/api/coach", async (req, res) => {
     res.flushHeaders();
 
     const final = await streamCoaching(
-      { rank, aggregates: aggregate(games), games },
+      { rank, aggregates: aggregate(games), games, benchmark: await loadBenchmark() },
       (delta) => res.write(`data: ${JSON.stringify({ text: delta })}\n\n`)
     );
 
@@ -305,6 +306,16 @@ app.post("/api/champselect/advice", async (req, res) => {
       sendError(res, err);
     }
   }
+});
+
+// Challenger ADC benchmark — sampled from live Challenger games on demand.
+app.get("/api/benchmark", async (req, res) => {
+  res.json({ benchmark: await loadBenchmark(), job: benchmarkJob() });
+});
+
+app.post("/api/benchmark/build", (req, res) => {
+  res.json(benchmarkJob().running ? benchmarkJob() : { ...benchmarkJob(), running: true });
+  buildBenchmark(); // fire and forget; poll GET /api/benchmark for progress
 });
 
 // Coach Focus: measurable goals + progress on games played since they were set.
