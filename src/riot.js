@@ -104,12 +104,31 @@ export async function getLeagueEntries(puuid) {
   return riotFetch(platformUrl(`/lol/league/v4/entries/by-puuid/${puuid}`));
 }
 
-export async function getMatchIds(puuid, { count = 20, queue = 420 } = {}) {
-  const params = new URLSearchParams({ start: "0", count: String(count) });
+export async function getMatchIds(puuid, { start = 0, count = 20, queue = 420 } = {}) {
+  const params = new URLSearchParams({ start: String(start), count: String(count) });
   if (queue) params.set("queue", String(queue));
   return riotFetch(
     regionUrl(`/lol/match/v5/matches/by-puuid/${puuid}/ids?${params}`)
   );
+}
+
+// Cache-only accessors: never hit the network. Used for history-wide stats
+// so a page load can't accidentally trigger hundreds of rate-limited fetches.
+export async function getCachedMatch(matchId) {
+  return readCache(`matches/${matchId}.json`);
+}
+
+export async function getCachedTimeline(matchId) {
+  return readCache(`timelines/${matchId}.json`);
+}
+
+export async function listCachedMatchIds() {
+  try {
+    const files = await fs.readdir(path.join(DATA_DIR, "matches"));
+    return files.filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5));
+  } catch {
+    return [];
+  }
 }
 
 export async function getMatch(matchId) {

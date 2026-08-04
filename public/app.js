@@ -308,8 +308,9 @@ function renderMarkdown(md) {
 // --- lane matchups & ban priorities ----------------------------------------
 async function loadMatchups() {
   try {
-    const { matchups, banSuggestions } = await (await fetch("/api/matchups")).json();
+    const { matchups, banSuggestions, gamesUsed } = await (await fetch("/api/matchups")).json();
     window._matchups = { matchups, banSuggestions };
+    $("#matchup-meta").textContent = `(from ${gamesUsed} cached ranked games)`;
     const bans = banSuggestions.slice(0, 3);
     $("#ban-priorities").innerHTML = bans.length
       ? `<div class="ban-chips">Ban priority: ${bans
@@ -335,6 +336,48 @@ async function loadMatchups() {
         .join("")}</tbody></table>`;
   } catch {}
 }
+
+// --- backfill ---------------------------------------------------------------
+let backfillTimer = null;
+async function pollBackfill() {
+  const btn = $("#backfill-btn");
+  const status = await (await fetch("/api/backfill")).json();
+  if (status.running) {
+    btn.disabled = true;
+    btn.textContent = `Backfilling ${status.done}/${status.total}…`;
+    return;
+  }
+  clearInterval(backfillTimer);
+  backfillTimer = null;
+  btn.disabled = false;
+  if (status.error) {
+    btn.textContent = "Backfill failed — retry";
+  } else if (status.finishedAt) {
+    btn.textContent = "Backfill more";
+    loadMatchups(); // refresh with the deeper history
+  }
+}
+
+$("#backfill-btn").addEventListener("click", async () => {
+  await fetch("/api/backfill", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ count: 200 }),
+  });
+  if (!backfillTimer) backfillTimer = setInterval(pollBackfill, 4000);
+  pollBackfill();
+});
+
+// Resume progress display if a backfill is already running when the page loads.
+(async () => {
+  try {
+    const status = await (await fetch("/api/backfill")).json();
+    if (status.running && !backfillTimer) {
+      backfillTimer = setInterval(pollBackfill, 4000);
+      pollBackfill();
+    }
+  } catch {}
+})();
 
 // --- champ select coach (LCU) ----------------------------------------------
 let csTimer = null;

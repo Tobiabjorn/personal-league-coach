@@ -204,6 +204,8 @@ button.ghost {
 }
 
 /* matchups & champ select */
+.caption-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+button.ghost.small { padding: 5px 12px; font-size: 13px; }
 td.pos { color: var(--good-text); }
 td.neg { color: var(--critical); }
 .ban-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 12px; align-items: center; }

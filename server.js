@@ -192,17 +192,74 @@ app.post("/api/coach", async (req, res) => {
   }
 });
 
-// Lane matchup records + ban priorities from your history.
+// Every cached ranked game, summarized — no network calls, so history-wide
+// stats stay instant no matter how much has been backfilled.
+async function loadCachedGames() {
+  const account = await riot.getAccount();
+  const ids = await riot.listCachedMatchIds();
+  const games = [];
+  for (const id of ids) {
+    const match = await riot.getCachedMatch(id);
+    if (!match || match.info?.queueId !== 420) continue;
+    if ((match.info?.gameDuration ?? 0) < 300) continue; // skip remakes
+    const timeline = await riot.getCachedTimeline(id);
+    const summary = summarizeMatch(match, timeline, account.puuid);
+    if (summary) games.push(summary);
+  }
+  return games.sort((a, b) => b.endedAt - a.endedAt);
+}
+
+// Lane matchup records + ban priorities from the full cached history.
 app.get("/api/matchups", async (req, res) => {
   try {
-    const count = Math.min(Number(req.query.count) || 30, 40);
-    const { games } = await loadGames(count);
+    const games = await loadCachedGames();
     res.json({
+      gamesUsed: games.length,
       matchups: laneMatchups(games),
-      banSuggestions: banPriorities(games),
+      banSuggestions: banPriorities(games, 3),
     });
   } catch (err) {
     sendError(res, err);
+  }
+});
+
+// Backfill: page through match history (Riot stores games back to mid-2021)
+// and cache match + timeline for each. Runs in the background; poll GET for
+// progress. A dev key sustains ~45 games/min, so 200 games ≈ 9 minutes.
+let backfill = { running: false, done: 0, total: 0, error: null, finishedAt: null };
+
+app.get("/api/backfill", (req, res) => res.json(backfill));
+
+app.post("/api/backfill", async (req, res) => {
+  if (backfill.running) return res.json(backfill);
+  const total = Math.min(Number(req.body?.count) || 200, 500);
+  backfill = { running: true, done: 0, total, error: null, finishedAt: null };
+  res.json(backfill);
+
+  try {
+    const account = await riot.getAccount();
+    let done = 0;
+    for (let start = 0; start < total; start += 100) {
+      const ids = await riot.getMatchIds(account.puuid, {
+        start,
+        count: Math.min(100, total - start),
+        queue: 420,
+      });
+      if (!ids.length) break; // reached the end of stored history
+      for (const id of ids) {
+        await riot.getMatch(id);
+        try {
+          await riot.getTimeline(id);
+        } catch {}
+        backfill.done = ++done;
+      }
+      if (ids.length < 100) break;
+    }
+  } catch (err) {
+    backfill.error = err.message;
+  } finally {
+    backfill.running = false;
+    backfill.finishedAt = Date.now();
   }
 });
 
