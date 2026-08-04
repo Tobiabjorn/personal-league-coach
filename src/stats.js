@@ -128,6 +128,48 @@ export function summarizeMatch(match, timeline, puuid) {
   };
 }
 
+// Per-lane-opponent record: how you fare when champion X is your direct
+// lane opponent. The basis for ban priorities and pick-phase warnings.
+export function laneMatchups(games) {
+  const byOpponent = {};
+  for (const g of games) {
+    if (g.opponentChampion) (byOpponent[g.opponentChampion] ??= []).push(g);
+  }
+  return Object.entries(byOpponent)
+    .map(([champion, list]) => {
+      const wins = list.filter((g) => g.win).length;
+      const csDiffs = list.map((g) => g.csDiffAt14).filter((v) => v != null);
+      const goldDiffs = list.map((g) => g.goldDiffAt14).filter((v) => v != null);
+      const avg = (arr) => (arr.length ? round(arr.reduce((s, v) => s + v, 0) / arr.length, 0) : null);
+      const roleCounts = {};
+      for (const g of list) roleCounts[g.role] = (roleCounts[g.role] ?? 0) + 1;
+      const role = Object.entries(roleCounts).sort((a, b) => b[1] - a[1])[0][0];
+      return {
+        champion,
+        role, // the role YOU played when facing them (mid games mix in mid matchups)
+        games: list.length,
+        wins,
+        losses: list.length - wins,
+        winrate: round((wins / list.length) * 100, 0),
+        avgCsDiffAt14: avg(csDiffs),
+        avgGoldDiffAt14: avg(goldDiffs),
+      };
+    })
+    .sort((a, b) => b.games - a.games);
+}
+
+// Champions you demonstrably struggle against, ranked. Requires a minimum
+// sample so a single bad game doesn't dictate bans.
+export function banPriorities(games, minGames = 2) {
+  return laneMatchups(games)
+    .filter((m) => m.games >= minGames && m.winrate <= 50)
+    .map((m) => ({
+      ...m,
+      score: round(m.losses - m.wins + Math.max(0, -(m.avgGoldDiffAt14 ?? 0)) / 400, 1),
+    }))
+    .sort((a, b) => b.score - a.score);
+}
+
 export function aggregate(games) {
   if (!games.length) return null;
   const wins = games.filter((g) => g.win).length;

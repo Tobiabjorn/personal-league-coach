@@ -69,6 +69,11 @@
         <figcaption>Champion pool — ranked</figcaption>
         <div id="champion-table"></div>
       </figure>
+      <figure class="panel">
+        <figcaption>Lane matchups — how you do against enemy ADCs <span class="muted">(basis for ban priorities)</span></figcaption>
+        <div id="ban-priorities"></div>
+        <div id="matchup-table"></div>
+      </figure>
     </section>
 
     <section id="tab-matches" class="tab-panel hidden">
@@ -76,6 +81,17 @@
     </section>
 
     <section id="tab-live" class="tab-panel hidden">
+      <div class="panel">
+        <div class="coach-head">
+          <div>
+            <h2>Champ select coach</h2>
+            <p class="muted" id="cs-status">Checks your League client automatically while this tab is open.</p>
+          </div>
+          <button id="cs-advice-btn" class="primary hidden">Coach the draft</button>
+        </div>
+        <div id="cs-output"></div>
+        <article id="cs-advice" class="coach-output"></article>
+      </div>
       <div class="panel">
         <div class="coach-head">
           <div>

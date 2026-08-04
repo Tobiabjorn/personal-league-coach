@@ -4,8 +4,9 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as riot from "./src/riot.js";
-import { summarizeMatch, aggregate } from "./src/stats.js";
-import { hasAnthropicKey, streamCoaching } from "./src/coach.js";
+import { summarizeMatch, aggregate, laneMatchups, banPriorities } from "./src/stats.js";
+import { getChampSelect } from "./src/lcu.js";
+import { hasAnthropicKey, streamCoaching, streamPickAdvice } from "./src/coach.js";
 import { loadFocus, clearFocus, generateFocus, computeProgress } from "./src/focus.js";
 
 const app = express();
@@ -176,6 +177,64 @@ app.post("/api/coach", async (req, res) => {
       (delta) => res.write(`data: ${JSON.stringify({ text: delta })}\n\n`)
     );
 
+    if (final.stop_reason === "refusal") {
+      res.write(`data: ${JSON.stringify({ error: "The model declined this request." })}\n\n`);
+    }
+    res.write("data: [DONE]\n\n");
+    res.end();
+  } catch (err) {
+    if (res.headersSent) {
+      res.write(`data: ${JSON.stringify({ error: err.message })}\n\n`);
+      res.end();
+    } else {
+      sendError(res, err);
+    }
+  }
+});
+
+// Lane matchup records + ban priorities from your history.
+app.get("/api/matchups", async (req, res) => {
+  try {
+    const count = Math.min(Number(req.query.count) || 30, 40);
+    const { games } = await loadGames(count);
+    res.json({
+      matchups: laneMatchups(games),
+      banSuggestions: banPriorities(games),
+    });
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+// Champ select state from the local League client (LCU). Local-only, read-only.
+app.get("/api/champselect", async (req, res) => {
+  try {
+    res.json(await getChampSelect());
+  } catch (err) {
+    sendError(res, err);
+  }
+});
+
+// Streams a quick Claude draft read. The frontend sends the name-resolved
+// draft state; we attach the historical context server-side.
+app.post("/api/champselect/advice", async (req, res) => {
+  if (!hasAnthropicKey()) {
+    return res.status(400).json({ error: "ANTHROPIC_API_KEY is not set in .env" });
+  }
+  try {
+    const { games } = await loadGames(30);
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.flushHeaders();
+    const final = await streamPickAdvice(
+      {
+        draft: req.body?.draft ?? {},
+        matchups: laneMatchups(games),
+        banSuggestions: banPriorities(games),
+        aggregates: aggregate(games),
+      },
+      (delta) => res.write(`data: ${JSON.stringify({ text: delta })}\n\n`)
+    );
     if (final.stop_reason === "refusal") {
       res.write(`data: ${JSON.stringify({ error: "The model declined this request." })}\n\n`);
     }

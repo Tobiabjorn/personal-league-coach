@@ -29,6 +29,37 @@ export function hasAnthropicKey() {
   return Boolean(process.env.ANTHROPIC_API_KEY);
 }
 
+const PICK_PROMPT = `You are a challenger-level League of Legends coach advising an Emerald ADC main
+during champ select. You get the live draft state (positions, picks and bans so far, champion names
+already resolved) plus their historical data: champion pool stats, lane matchup records, and ban
+priorities computed from their recent ranked games.
+
+Give a quick, decisive draft read in Markdown, under 150 words:
+- **Pick:** which champion from their pool to pick and why (factor in revealed enemy picks and their
+  matchup history; comfort > theory at this elo — their Kai'Sa/Jinx games vastly outperform off-picks).
+- **Ban:** if bans aren't done, the one ban to prioritize right now (skip anything already banned/picked).
+- **Watch out:** one sentence on the biggest threat the enemy picks reveal so far.
+Small samples are hints, not laws — say so when a record is only 1–2 games. No filler.`;
+
+export async function streamPickAdvice({ draft, matchups, banSuggestions, aggregates }, onText) {
+  const client = new Anthropic();
+  const stream = client.beta.messages.stream({
+    model: "claude-opus-5",
+    max_tokens: 2000,
+    betas: ["server-side-fallback-2026-07-01"],
+    fallbacks: "default",
+    system: PICK_PROMPT,
+    messages: [
+      {
+        role: "user",
+        content: JSON.stringify({ draft, laneMatchups: matchups, banSuggestions, championPool: aggregates?.champions }, null, 2),
+      },
+    ],
+  });
+  stream.on("text", (delta) => onText(delta));
+  return stream.finalMessage();
+}
+
 /**
  * Streams coaching advice. Calls onText(delta) for each text chunk.
  * Returns the final message once complete.

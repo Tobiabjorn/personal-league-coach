@@ -305,6 +305,185 @@ function renderMarkdown(md) {
   return html;
 }
 
+// --- lane matchups & ban priorities ----------------------------------------
+async function loadMatchups() {
+  try {
+    const { matchups, banSuggestions } = await (await fetch("/api/matchups")).json();
+    window._matchups = { matchups, banSuggestions };
+    const bans = banSuggestions.slice(0, 3);
+    $("#ban-priorities").innerHTML = bans.length
+      ? `<div class="ban-chips">Ban priority: ${bans
+          .map(
+            (b) =>
+              `<span class="ban-chip">${champIcon(b.champion, 20)} ${b.champion} <span class="muted">${b.wins}W–${b.losses}L</span></span>`
+          )
+          .join("")}</div>`
+      : `<p class="muted">No clear ban candidates yet — needs 2+ lane games against a champion with a losing record.</p>`;
+    const rows = matchups.filter((m) => m.games >= 1);
+    $("#matchup-table").innerHTML = `<table>
+      <thead><tr><th>Vs champion</th><th>Games</th><th>Record</th><th>Winrate</th><th>CS diff @14</th><th>Gold diff @14</th></tr></thead>
+      <tbody>${rows
+        .map(
+          (m) => `<tr>
+            <td><span class="champ-cell">${champIcon(m.champion, 28)}${m.champion}${m.role && m.role !== "BOTTOM" ? ` <span class="muted">(${m.role.toLowerCase()})</span>` : ""}</span></td>
+            <td>${m.games}</td><td>${m.wins}W–${m.losses}L</td>
+            <td class="${m.winrate >= 50 ? "pos" : "neg"}">${m.winrate}%</td>
+            <td>${m.avgCsDiffAt14 == null ? "–" : (m.avgCsDiffAt14 > 0 ? "+" : "") + m.avgCsDiffAt14}</td>
+            <td>${m.avgGoldDiffAt14 == null ? "–" : (m.avgGoldDiffAt14 > 0 ? "+" : "") + m.avgGoldDiffAt14}</td>
+          </tr>`
+        )
+        .join("")}</tbody></table>`;
+  } catch {}
+}
+
+// --- champ select coach (LCU) ----------------------------------------------
+let csTimer = null;
+let csDraft = null;
+
+function championName(id) {
+  return champById[id] ?? `Champion ${id}`;
+}
+
+function renderChampSelect(state) {
+  const out = $("#cs-output");
+  const statusEl = $("#cs-status");
+  const adviceBtn = $("#cs-advice-btn");
+  csDraft = null;
+
+  if (state.status === "client_not_running") {
+    statusEl.textContent = "League client not detected — start League and keep this tab open.";
+    out.innerHTML = "";
+    adviceBtn.classList.add("hidden");
+    return;
+  }
+  if (state.status === "not_in_champselect") {
+    statusEl.textContent = "Client found ✓ — waiting for a champ select to start (checks every 3s).";
+    out.innerHTML = "";
+    adviceBtn.classList.add("hidden");
+    return;
+  }
+
+  statusEl.textContent = `In champ select — ${state.phase ?? "draft"} phase${state.myPosition ? ` · you are ${state.myPosition}` : ""}`;
+  adviceBtn.classList.remove("hidden");
+
+  const names = (ids) => ids.map((id) => championName(id));
+  const draft = {
+    phase: state.phase,
+    myPosition: state.myPosition,
+    myPickOrIntent: state.myChampionId ? championName(state.myChampionId) : null,
+    myTeamPicks: state.myTeam.filter((p) => p.championId).map((p) => `${championName(p.championId)}${p.position ? ` (${p.position})` : ""}`),
+    enemyPicks: names(state.enemyPicks),
+    allyBans: names(state.allyBans),
+    enemyBans: names(state.enemyBans),
+  };
+  csDraft = draft;
+
+  const banned = new Set([...draft.allyBans, ...draft.enemyBans, ...draft.enemyPicks]);
+  const banSuggestions = (window._matchups?.banSuggestions ?? []).filter((b) => !banned.has(b.champion));
+
+  const iconRow = (names) =>
+    names.length ? names.map((n) => champIcon(n, 28)).join("") : `<span class="muted">none yet</span>`;
+
+  const enemyRows = state.enemyPicks
+    .map((id) => {
+      const name = championName(id);
+      const h = matchupHistory(name);
+      const hist = h.laneGames
+        ? `your lane record: <b>${h.laneRecord}</b>${h.avgCsDiff != null ? ` · CS@14 ${h.avgCsDiff > 0 ? "+" : ""}${h.avgCsDiff}` : ""}`
+        : h.faced
+          ? `faced ${h.faced}× before: ${h.facedRecord}`
+          : `<span class="muted">no history</span>`;
+      return `<div class="live-row">${champIcon(name, 32)}<div class="live-champ">${name}</div><div class="live-hist">${hist}</div></div>`;
+    })
+    .join("");
+
+  out.innerHTML = `
+    <div class="cs-grid">
+      <div>
+        <h3 class="live-team">Bans so far</h3>
+        <div class="cs-bans">${iconRow(draft.allyBans)}<span class="muted"> vs </span>${iconRow(draft.enemyBans)}</div>
+        ${banSuggestions.length ? `<h3 class="live-team">Still worth banning</h3>
+          <div class="ban-chips">${banSuggestions.slice(0, 3).map((b) => `<span class="ban-chip">${champIcon(b.champion, 20)} ${b.champion} <span class="muted">${b.wins}W–${b.losses}L</span></span>`).join("")}</div>` : ""}
+      </div>
+      <div>
+        <h3 class="live-team">Enemy picks revealed</h3>
+        ${enemyRows || `<p class="muted">Nothing locked yet.</p>`}
+      </div>
+    </div>`;
+}
+
+async function pollChampSelect() {
+  try {
+    await loadChampionMap();
+    const state = await (await fetch("/api/champselect")).json();
+    renderChampSelect(state);
+  } catch {}
+}
+
+function startChampSelectPolling() {
+  if (csTimer) return;
+  pollChampSelect();
+  csTimer = setInterval(pollChampSelect, 3000);
+}
+function stopChampSelectPolling() {
+  clearInterval(csTimer);
+  csTimer = null;
+}
+
+document.querySelectorAll(".tab").forEach((btn) =>
+  btn.addEventListener("click", () =>
+    btn.dataset.tab === "live" ? startChampSelectPolling() : stopChampSelectPolling()
+  )
+);
+
+async function streamSse(url, body, onText) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || `Request failed (${res.status})`);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let sse = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    sse += decoder.decode(value, { stream: true });
+    const events = sse.split("\n\n");
+    sse = events.pop();
+    for (const ev of events) {
+      const data = ev.replace(/^data: /, "");
+      if (data === "[DONE]") continue;
+      const parsed = JSON.parse(data);
+      if (parsed.error) throw new Error(parsed.error);
+      onText(parsed.text ?? "");
+    }
+  }
+}
+
+$("#cs-advice-btn").addEventListener("click", async () => {
+  const btn = $("#cs-advice-btn");
+  const out = $("#cs-advice");
+  btn.disabled = true;
+  btn.textContent = "Reading draft…";
+  let buffer = "";
+  try {
+    await streamSse("/api/champselect/advice", { draft: csDraft }, (delta) => {
+      buffer += delta;
+      out.innerHTML = renderMarkdown(buffer);
+    });
+  } catch (err) {
+    out.innerHTML = `<p style="color:var(--critical)">${err.message}</p>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Coach the draft";
+  }
+});
+
 // --- live game scout --------------------------------------------------------
 function matchupHistory(champName) {
   const lane = allGames.filter((g) => g.opponentChampion === champName);
@@ -562,6 +741,7 @@ async function boot() {
     renderMatches(matches.games);
     loadFocusPanel();
     loadLpChart();
+    loadMatchups();
   } catch (err) {
     $("#loading-msg").textContent = `Error: ${err.message}`;
     $("#loading-msg").style.color = "var(--critical)";

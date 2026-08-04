@@ -203,6 +203,25 @@ button.ghost {
   .live-rank, .live-hist { grid-column: 2; }
 }
 
+/* matchups & champ select */
+td.pos { color: var(--good-text); }
+td.neg { color: var(--critical); }
+.ban-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 12px; align-items: center; }
+.ban-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--border);
+  background: var(--page);
+  border-radius: 999px;
+  padding: 4px 12px 4px 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.ban-chip .champ-icon { border-radius: 50%; }
+.cs-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 8px; }
+@media (max-width: 800px) { .cs-grid { grid-template-columns: 1fr; } }
+.cs-bans { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+#cs-advice { margin-top: 12px; }
+
 /* match list */
 .match {
   display: grid;
