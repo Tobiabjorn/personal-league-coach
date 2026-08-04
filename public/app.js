@@ -359,7 +359,7 @@ function renderGoal(benchmark) {
   }
   if (!agg) return;
   $("#goal-sub").textContent =
-    `Your last ${agg.games} games vs. ${benchmark.sampleGames} Challenger EUW ADC performances (sampled ${new Date(benchmark.createdAt).toLocaleDateString()}).`;
+    `Your last ${agg.games} games vs. ${benchmark.sampleGames} games from ${benchmark.sampledMains ?? "sampled"} Challenger EUW ADC mains (mastery-verified, sampled ${new Date(benchmark.createdAt).toLocaleDateString()}).`;
   $("#goal-build").textContent = "Resample";
 
   list.innerHTML = GOAL_METRICS.map((m) => {
@@ -389,7 +389,7 @@ async function loadGoal() {
     const btn = $("#goal-build");
     if (job.running) {
       btn.disabled = true;
-      btn.textContent = `Sampling ${job.done}/${job.total}…`;
+      btn.textContent = job.note ?? `Sampling games ${job.done}/${job.total}…`;
       if (!goalTimer) goalTimer = setInterval(loadGoal, 4000);
       return;
     }

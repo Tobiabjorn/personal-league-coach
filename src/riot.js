@@ -149,6 +149,12 @@ export async function getTimeline(matchId) {
   return timeline;
 }
 
+export async function getTopMastery(puuid, count = 3) {
+  return riotFetch(
+    platformUrl(`/lol/champion-mastery/v4/champion-masteries/by-puuid/${puuid}/top?count=${count}`)
+  );
+}
+
 export async function getChallengerLeague() {
   return riotFetch(platformUrl("/lol/league/v4/challengerleagues/by-queue/RANKED_SOLO_5x5"));
 }
