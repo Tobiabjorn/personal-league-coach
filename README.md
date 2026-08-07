@@ -6,10 +6,11 @@ death timing, lane diffs), and uses Claude to generate concrete coaching advice.
 
 ## Setup
 
-1. **Riot API key** — log in at [developer.riotgames.com](https://developer.riotgames.com) with
-   your Riot account and copy the *Development API Key*. It expires every 24 hours; regenerate
-   and update `.env` when it does. (For a permanent key, register a *Personal API Key* product
-   on the same site — approval usually takes a day or two.)
+1. **Riot API key** — log in at [developer.riotgames.com](https://developer.riotgames.com).
+   The *Development API Key* works immediately but expires every 24 hours; registering a
+   *Personal API Key* product gets you one that never expires (approval takes a day or two).
+   Either way the rate limits are the same — 20 requests/second, 100 requests/2 minutes — which
+   is why the client throttles itself to one request per 1.3s.
 2. **Anthropic API key** — from [platform.claude.com](https://platform.claude.com), for the
    AI Coach tab. The dashboard works without it; only the coach tab needs it.
 3. Configure and run:

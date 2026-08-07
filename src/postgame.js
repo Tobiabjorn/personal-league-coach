@@ -1,17 +1,17 @@
 // Builds a rich single-game report: the lane curve minute by minute, every
 // death with position and killer, kills, and objective timings. This is the
 // payload the post-game coach reasons over.
-import { summarizeMatch } from "./stats.js";
+import { summarizeMatch, findParticipantIndex } from "./stats.js";
 import { normalizePoint, zoneOf } from "./heatmap.js";
 
 const round = (n, d = 1) => Math.round(n * 10 ** d) / 10 ** d;
 
-export function buildGameReport(match, timeline, puuid) {
-  const summary = summarizeMatch(match, timeline, puuid);
+export function buildGameReport(match, timeline, puuid, riotId) {
+  const summary = summarizeMatch(match, timeline, puuid, riotId);
   if (!summary) return null;
 
   const info = match.info;
-  const idx = match.metadata.participants.indexOf(puuid);
+  const idx = findParticipantIndex(match, puuid, riotId);
   const me = info.participants[idx];
   const participantId = idx + 1;
   const teamId = me.teamId;
@@ -92,7 +92,7 @@ export function buildGameReport(match, timeline, puuid) {
       kda: `${p.kills}/${p.deaths}/${p.assists}`,
       cs: p.totalMinionsKilled + p.neutralMinionsKilled,
       damage: p.totalDamageDealtToChampions,
-      isYou: p.puuid === puuid,
+      isYou: p.puuid === me.puuid,
     }));
 
   return {

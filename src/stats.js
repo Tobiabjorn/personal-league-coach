@@ -3,6 +3,22 @@
 
 const round = (n, d = 1) => Math.round(n * 10 ** d) / 10 ** d;
 
+// Riot encrypts PUUIDs per API key, so games cached under a previous key hold
+// PUUIDs that no longer match. Fall back to the Riot ID, which is stable across
+// key changes — that keeps the whole match cache usable after a key swap.
+export function findParticipantIndex(match, puuid, riotId) {
+  const byPuuid = match.metadata?.participants?.indexOf(puuid) ?? -1;
+  if (byPuuid >= 0) return byPuuid;
+  if (!riotId?.gameName) return -1;
+  const name = riotId.gameName.toLowerCase();
+  const tag = (riotId.tagLine ?? "").toLowerCase();
+  return (match.info?.participants ?? []).findIndex(
+    (p) =>
+      (p.riotIdGameName ?? "").toLowerCase() === name &&
+      (!tag || (p.riotIdTagline ?? "").toLowerCase() === tag)
+  );
+}
+
 // Measurable per-game metrics a focus goal can target. `better` states which
 // direction is an improvement; `extract` pulls the value out of a game summary.
 export const METRICS = {
@@ -54,9 +70,9 @@ function timelineFacts(timeline, participantId) {
   };
 }
 
-export function summarizeMatch(match, timeline, puuid) {
+export function summarizeMatch(match, timeline, puuid, riotId) {
   const info = match.info;
-  const idx = match.metadata.participants.indexOf(puuid);
+  const idx = findParticipantIndex(match, puuid, riotId);
   const me = info.participants[idx];
   if (!me) return null;
   const participantId = idx + 1;

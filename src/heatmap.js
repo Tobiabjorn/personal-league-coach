@@ -1,6 +1,8 @@
 // Positional analysis from match timelines: where you die and where you get
 // kills. Coordinates are normalized so you are ALWAYS bottom-left (blue side)
 // — otherwise red-side games mirror the map and smear the pattern.
+import { findParticipantIndex } from "./stats.js";
+
 const MAP_MAX = 14820;
 
 export function normalizePoint(x, y, teamId) {
@@ -34,9 +36,9 @@ export function zoneOf(x, y) {
 }
 
 // Pulls every kill/death involving the user out of one match's timeline.
-export function positionalEvents(match, timeline, puuid) {
+export function positionalEvents(match, timeline, puuid, riotId) {
   if (!timeline) return [];
-  const idx = match.metadata.participants.indexOf(puuid);
+  const idx = findParticipantIndex(match, puuid, riotId);
   if (idx < 0) return [];
   const participantId = idx + 1;
   const me = match.info.participants[idx];

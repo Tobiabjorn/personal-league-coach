@@ -32,7 +32,7 @@ async function loadGames(count, queue = 420) {
     } catch {
       // Timeline is enrichment only — a failed fetch shouldn't sink the game.
     }
-    const summary = summarizeMatch(match, timeline, account.puuid);
+    const summary = summarizeMatch(match, timeline, account.puuid, riot.riotId());
     if (summary) games.push(summary);
   }
   return { account, games };
@@ -206,7 +206,7 @@ async function loadCachedGames() {
     if (!match || match.info?.queueId !== 420) continue;
     if ((match.info?.gameDuration ?? 0) < 300) continue; // skip remakes
     const timeline = await riot.getCachedTimeline(id);
-    const summary = summarizeMatch(match, timeline, account.puuid);
+    const summary = summarizeMatch(match, timeline, account.puuid, riot.riotId());
     if (summary) games.push(summary);
   }
   return games.sort((a, b) => b.endedAt - a.endedAt);
@@ -328,7 +328,7 @@ app.post("/api/postgame", async (req, res) => {
     try {
       timeline = await riot.getTimeline(matchId);
     } catch {}
-    const report = buildGameReport(match, timeline, account.puuid);
+    const report = buildGameReport(match, timeline, account.puuid, riot.riotId());
     if (!report) return res.status(404).json({ error: "Couldn't build a report for that match." });
 
     const { games } = await loadGames(20);
@@ -378,7 +378,7 @@ app.get("/api/heatmap", async (req, res) => {
       const timeline = await riot.getCachedTimeline(id);
       if (!timeline) continue;
       games += 1;
-      events.push(...positionalEvents(match, timeline, account.puuid));
+      events.push(...positionalEvents(match, timeline, account.puuid, riot.riotId()));
     }
     res.json({ games, events });
   } catch (err) {
