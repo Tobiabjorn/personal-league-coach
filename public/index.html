@@ -8,24 +8,57 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎯</text></svg>" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="identity">
-      <h1 id="riot-id">LoL Coach</h1>
-      <span id="rank-badge" class="rank-badge"></span>
-    </div>
-    <nav class="tabs" role="tablist">
-      <button class="tab active" data-tab="overview">Overview</button>
-      <button class="tab" data-tab="matches">Matches</button>
-      <button class="tab" data-tab="map">Map</button>
-      <button class="tab" data-tab="live">Live</button>
-      <button class="tab" data-tab="coach">AI Coach</button>
-    </nav>
-  </header>
+<div class="app">
 
-  <main id="main">
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="brand-mark">◆</span>
+      <span class="brand-name">LoL<span>Coach</span></span>
+    </div>
+
+    <div class="profile">
+      <div class="profile-avatar" id="profile-avatar"></div>
+      <div class="profile-meta">
+        <div class="profile-name" id="riot-id">Loading…</div>
+        <div class="profile-rank" id="rank-badge"></div>
+      </div>
+    </div>
+
+    <nav class="nav" role="tablist">
+      <button class="tab active" data-tab="overview">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/></svg>
+        <span>Overview</span>
+      </button>
+      <button class="tab" data-tab="matches">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v2H4V6zm0 5h16v2H4v-2zm0 5h16v2H4v-2z"/></svg>
+        <span>Matches</span>
+      </button>
+      <button class="tab" data-tab="map">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a7 7 0 00-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 00-7-7zm0 9.5A2.5 2.5 0 1112 6.5a2.5 2.5 0 010 5z"/></svg>
+        <span>Map</span>
+      </button>
+      <button class="tab" data-tab="live">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 100 8 4 4 0 000-8zm0-6a10 10 0 100 20 10 10 0 000-20zm0 18a8 8 0 110-16 8 8 0 010 16z"/></svg>
+        <span>Live</span>
+        <i class="nav-dot hidden" id="live-dot"></i>
+      </button>
+      <button class="tab" data-tab="coach">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 2H4a2 2 0 00-2 2v18l4-4h14a2 2 0 002-2V4a2 2 0 00-2-2zM7 9h10v2H7V9zm0 4h7v2H7v-2zM7 5h10v2H7V5z"/></svg>
+        <span>AI Coach</span>
+      </button>
+    </nav>
+
+    <div class="sidebar-foot">
+      <div class="kv"><span>Games cached</span><b id="foot-games">–</b></div>
+      <div class="kv"><span>Patch</span><b id="foot-patch">–</b></div>
+    </div>
+  </aside>
+
+  <main class="content">
+
     <section id="setup" class="panel hidden">
-      <h2>Setup needed</h2>
-      <ol id="setup-steps"></ol>
+      <h2 class="panel-title">Setup needed</h2>
+      <ol id="setup-steps" class="setup-list"></ol>
     </section>
 
     <section id="loading" class="panel hidden">
@@ -33,28 +66,38 @@
       <div class="progress"><div id="progress-bar"></div></div>
     </section>
 
+    <!-- ======================= OVERVIEW ======================= -->
     <section id="tab-overview" class="tab-panel">
+      <header class="page-head">
+        <div>
+          <h1>Overview</h1>
+          <p class="page-sub">Your ranked performance, benchmarked against Challenger ADC mains.</p>
+        </div>
+      </header>
+
+      <div id="stat-tiles" class="tiles"></div>
+
       <div class="panel" id="focus-panel">
-        <div class="coach-head">
+        <div class="panel-head">
           <div>
-            <h2>Coach Focus</h2>
-            <p class="muted" id="focus-sub">Measurable goals for your next games — every game you play is scored against them.</p>
+            <h2 class="panel-title">Coach Focus</h2>
+            <p class="panel-sub" id="focus-sub">Measurable goals for your next games — every game you play is scored against them.</p>
           </div>
-          <div class="focus-actions">
-            <button id="focus-generate" class="primary">Set focus goals</button>
-            <button id="focus-clear" class="ghost hidden">Clear</button>
+          <div class="btn-row">
+            <button id="focus-generate" class="btn primary">Set focus goals</button>
+            <button id="focus-clear" class="btn ghost hidden">Clear</button>
           </div>
         </div>
         <div id="focus-list"></div>
       </div>
-      <div id="stat-tiles" class="tiles"></div>
+
       <div class="panel" id="goal-panel">
-        <div class="coach-head">
+        <div class="panel-head">
           <div>
-            <h2>Goal — Challenger ADC</h2>
-            <p class="muted" id="goal-sub">Your last 20 games vs. averages sampled live from Challenger EUW bot laners.</p>
+            <h2 class="panel-title">Skill profile <span class="tag">vs Challenger ADC</span></h2>
+            <p class="panel-sub" id="goal-sub">Your last games vs. averages sampled from Challenger EUW bot laners.</p>
           </div>
-          <button id="goal-build" class="ghost small">Build benchmark</button>
+          <button id="goal-build" class="btn ghost">Build benchmark</button>
         </div>
         <div class="gpi-layout">
           <div id="goal-radar"></div>
@@ -64,66 +107,84 @@
           </div>
         </div>
       </div>
+
       <div class="panel" id="trends-panel">
-        <figcaption>Progression — last 10 games vs the 10 before</figcaption>
+        <div class="panel-head">
+          <h2 class="panel-title">Progression <span class="tag">last 10 vs previous 10</span></h2>
+        </div>
         <div id="trends" class="trends"></div>
       </div>
-      <figure class="panel">
-        <figcaption>LP over time <span class="muted">(snapshotted every time you open the dashboard)</span></figcaption>
-        <div id="chart-lp"></div>
-      </figure>
-      <div class="charts">
+
+      <div class="grid-2">
         <figure class="panel">
-          <figcaption>CS per minute — last games <span class="muted">(newest first, benchmark 7.5)</span></figcaption>
+          <div class="panel-head"><h2 class="panel-title">CS per minute <span class="tag">newest first · benchmark 7.5</span></h2></div>
           <div id="chart-cs"></div>
         </figure>
         <figure class="panel">
-          <figcaption>Your deaths by game minute</figcaption>
+          <div class="panel-head"><h2 class="panel-title">Deaths by game minute</h2></div>
           <div id="chart-deaths"></div>
         </figure>
       </div>
+
       <figure class="panel">
-        <figcaption>Champion pool — ranked</figcaption>
+        <div class="panel-head"><h2 class="panel-title">LP over time <span class="tag">snapshotted on each visit</span></h2></div>
+        <div id="chart-lp"></div>
+      </figure>
+
+      <figure class="panel">
+        <div class="panel-head"><h2 class="panel-title">Champion pool</h2></div>
         <div id="champion-table"></div>
       </figure>
+
       <figure class="panel">
-        <figcaption class="caption-row">
-          <span>Lane matchups — how you do against enemy ADCs <span class="muted" id="matchup-meta"></span></span>
-          <button id="backfill-btn" class="ghost small">Backfill 200 games</button>
-        </figcaption>
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title">Lane matchups</h2>
+            <p class="panel-sub" id="matchup-meta"></p>
+          </div>
+          <button id="backfill-btn" class="btn ghost">Backfill 200 games</button>
+        </div>
         <div id="ban-priorities"></div>
         <div id="matchup-table"></div>
       </figure>
     </section>
 
+    <!-- ======================= MATCHES ======================= -->
     <section id="tab-matches" class="tab-panel hidden">
+      <header class="page-head">
+        <div>
+          <h1>Matches</h1>
+          <p class="page-sub">Recent ranked games. Hit Analyze for a post-game review of any one.</p>
+        </div>
+      </header>
       <div id="match-list"></div>
     </section>
 
+    <!-- ======================= MAP ======================= -->
     <section id="tab-map" class="tab-panel hidden">
-      <div class="panel">
-        <div class="coach-head">
-          <div>
-            <h2>Position map</h2>
-            <p class="muted" id="map-sub">Where you die and where you get kills, across every cached game. Red-side games are mirrored so you're always bottom-left.</p>
+      <header class="page-head">
+        <div>
+          <h1>Position map</h1>
+          <p class="page-sub" id="map-sub">Where you die and where you get kills. Red-side games are mirrored so you're always bottom-left.</p>
+        </div>
+        <div class="map-controls">
+          <div class="seg" id="map-type">
+            <button class="seg-btn active" data-type="death">Deaths</button>
+            <button class="seg-btn" data-type="kill">Kills</button>
           </div>
-          <div class="map-controls">
-            <div class="seg" id="map-type">
-              <button class="seg-btn active" data-type="death">Deaths</button>
-              <button class="seg-btn" data-type="kill">Kills</button>
-            </div>
-            <div class="seg" id="map-time">
-              <button class="seg-btn active" data-from="0" data-to="99">All game</button>
-              <button class="seg-btn" data-from="0" data-to="14">0–14</button>
-              <button class="seg-btn" data-from="14" data-to="25">14–25</button>
-              <button class="seg-btn" data-from="25" data-to="99">25+</button>
-            </div>
+          <div class="seg" id="map-time">
+            <button class="seg-btn active" data-from="0" data-to="99">All</button>
+            <button class="seg-btn" data-from="0" data-to="14">0–14</button>
+            <button class="seg-btn" data-from="14" data-to="25">14–25</button>
+            <button class="seg-btn" data-from="25" data-to="99">25+</button>
           </div>
         </div>
+      </header>
+      <div class="panel">
         <div class="map-layout">
           <div id="map-chart"></div>
           <div>
-            <h3 class="live-team">Hotspots</h3>
+            <h3 class="section-label">Hotspots</h3>
             <div id="map-zones"></div>
             <div id="map-legend" class="map-legend"></div>
           </div>
@@ -131,50 +192,62 @@
       </div>
     </section>
 
+    <!-- ======================= LIVE ======================= -->
     <section id="tab-live" class="tab-panel hidden">
+      <header class="page-head">
+        <div>
+          <h1>Live</h1>
+          <p class="page-sub">Champ select coaching and in-game scouting, straight from your League client.</p>
+        </div>
+      </header>
+
       <div class="panel">
-        <div class="coach-head">
+        <div class="panel-head">
           <div>
-            <h2>Champ select coach</h2>
-            <p class="muted" id="cs-status">Checks your League client automatically while this tab is open.</p>
+            <h2 class="panel-title">Champ select coach</h2>
+            <p class="panel-sub" id="cs-status">Checks your League client automatically while this tab is open.</p>
           </div>
-          <div class="cs-actions">
+          <div class="btn-row">
             <label id="cs-auto-wrap" class="toggle hidden">
               <input type="checkbox" id="cs-auto" checked> Auto-coach
             </label>
-            <button id="cs-advice-btn" class="primary hidden">Coach the draft</button>
+            <button id="cs-advice-btn" class="btn primary hidden">Coach the draft</button>
           </div>
         </div>
         <div id="cs-output"></div>
-        <article id="cs-advice" class="coach-output"></article>
+        <article id="cs-advice" class="prose"></article>
       </div>
+
       <div class="panel">
-        <div class="coach-head">
+        <div class="panel-head">
           <div>
-            <h2>Live game scout</h2>
-            <p class="muted">During loading screen or in game: everyone's champion and rank, plus your history against each enemy pick.</p>
+            <h2 class="panel-title">Live game scout</h2>
+            <p class="panel-sub">Everyone's champion and rank, plus your history against each enemy pick.</p>
           </div>
-          <button id="live-btn" class="primary">Scan for live game</button>
+          <button id="live-btn" class="btn ghost">Scan for live game</button>
         </div>
         <div id="live-output"></div>
       </div>
     </section>
 
+    <!-- ======================= AI COACH ======================= -->
     <section id="tab-coach" class="tab-panel hidden">
-      <div class="panel">
-        <div class="coach-head">
-          <div>
-            <h2>AI Coach</h2>
-            <p class="muted">Claude analyzes your last 20 ranked games and tells you what to fix.</p>
-          </div>
-          <button id="coach-btn" class="primary">Coach me</button>
+      <header class="page-head">
+        <div>
+          <h1>AI Coach</h1>
+          <p class="page-sub">Claude reads your last 20 ranked games and tells you what to fix.</p>
         </div>
-        <article id="coach-output" class="coach-output"></article>
+        <button id="coach-btn" class="btn primary">Coach me</button>
+      </header>
+      <div class="panel">
+        <article id="coach-output" class="prose"></article>
       </div>
     </section>
-  </main>
 
-  <div id="tooltip" class="tooltip hidden"></div>
-  <script src="app.js"></script>
+  </main>
+</div>
+
+<div id="tooltip" class="tooltip hidden"></div>
+<script src="app.js"></script>
 </body>
 </html>

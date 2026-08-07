@@ -239,6 +239,14 @@ function renderOverview(data, rankText) {
     tooltipFor: (p) => `<b>Minutes ${p.bucket}–${p.bucket + 5}</b>${p.value} deaths across ${a.games} games`,
   });
 
+  // Sidebar identity: use the most-played champion as the avatar (no extra API call).
+  const topChamp = a.champions[0]?.champion;
+  if (topChamp) {
+    $("#profile-avatar").style.backgroundImage =
+      `url("https://ddragon.leagueoflegends.com/cdn/${ddVersion}/img/champion/${DD_FIXES[topChamp] ?? topChamp}.png")`;
+  }
+  $("#foot-patch").textContent = ddVersion;
+
   $("#champion-table").innerHTML = `<table>
     <thead><tr><th>Champion</th><th>Games</th><th>Winrate</th><th>KDA</th><th>CS/min</th></tr></thead>
     <tbody>${a.champions
@@ -274,10 +282,10 @@ function renderMatches(games) {
           ${diffTxt}
         </div>
         <div class="when">${g.win ? "Victory" : "Defeat"}<br>${fmtWhen(g.endedAt)}
-          <button class="ghost small analyze-btn" data-match="${g.matchId}">Analyze</button>
+          <button class="btn ghost analyze-btn" data-match="${g.matchId}">Analyze</button>
         </div>
       </div>
-      <article class="postgame coach-output hidden" id="pg-${g.matchId}"></article>`;
+      <article class="postgame prose hidden" id="pg-${g.matchId}"></article>`;
     })
     .join("");
 
@@ -338,7 +346,8 @@ async function loadMatchups() {
   try {
     const { matchups, banSuggestions, gamesUsed } = await (await fetch("/api/matchups")).json();
     window._matchups = { matchups, banSuggestions };
-    $("#matchup-meta").textContent = `(from ${gamesUsed} cached ranked games)`;
+    $("#matchup-meta").textContent = `How you do against each enemy pick, from ${gamesUsed} cached ranked games.`;
+    $("#foot-games").textContent = gamesUsed;
     const bans = banSuggestions.slice(0, 3);
     $("#ban-priorities").innerHTML = bans.length
       ? `<div class="ban-chips">Ban priority: ${bans
@@ -874,6 +883,18 @@ async function pollChampSelect() {
   } catch {}
 }
 
+// Lightweight background poll purely to light up the sidebar dot when a draft
+// starts. Hits the local League client only — no Riot API cost.
+async function pollLiveIndicator() {
+  try {
+    const state = await (await fetch("/api/champselect")).json();
+    $("#live-dot").classList.toggle("hidden", state.status !== "in_champselect");
+  } catch {
+    $("#live-dot").classList.add("hidden");
+  }
+}
+setInterval(pollLiveIndicator, 20000);
+
 function startChampSelectPolling() {
   if (csTimer) return;
   pollChampSelect();
@@ -1210,6 +1231,7 @@ async function boot() {
     loadLpChart();
     loadMatchups();
     loadGoal();
+    pollLiveIndicator();
   } catch (err) {
     $("#loading-msg").textContent = `Error: ${err.message}`;
     $("#loading-msg").style.color = "var(--critical)";
