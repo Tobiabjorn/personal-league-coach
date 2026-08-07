@@ -212,7 +212,11 @@ function renderOverview(data, rankText) {
     tile("Kill participation", `${a.avgKillParticipation}%`, "benchmark 55%+") +
     tile("Vision / min", a.avgVisionPerMin, "benchmark 1.0+") +
     tile("Deaths / game", a.avgDeaths, `gold diff @14: ${a.avgGoldDiffAt14 > 0 ? "+" : ""}${a.avgGoldDiffAt14}`) +
-    `<div class="tile"><div class="label">Form (recent → old)</div><div class="form-strip" style="margin-top:8px">${form}</div><div class="sub">${rankText}</div></div>`;
+    `<div class="tile tile-wide">
+       <div class="label">Recent form</div>
+       <div class="form-strip">${form}</div>
+       <div class="sub">last ${a.recentForm.length} games · newest first</div>
+     </div>`;
 
   barChart($("#chart-cs"), data.games.map((g, i) => ({
     value: g.csPerMin,
@@ -259,35 +263,57 @@ function renderOverview(data, rankText) {
 }
 
 function renderMatches(games) {
-  const fmtWhen = (ts) => {
-    const days = Math.floor((Date.now() - ts) / 86400000);
-    return days === 0 ? "today" : days === 1 ? "yesterday" : `${days} days ago`;
+  const dayLabel = (ts) => {
+    const days = Math.floor(
+      (new Date().setHours(0, 0, 0, 0) - new Date(ts).setHours(0, 0, 0, 0)) / 86400000
+    );
+    if (days === 0) return "Today";
+    if (days === 1) return "Yesterday";
+    if (days < 7) return `${days} days ago`;
+    return new Date(ts).toLocaleDateString(undefined, { day: "numeric", month: "short" });
   };
-  $("#match-list").innerHTML = games
-    .map((g) => {
-      const diff = g.csDiffAt14;
-      const diffTxt = diff == null ? "" : `<span>CS@14 <b>${diff > 0 ? "+" : ""}${diff}</b></span>`;
-      return `<div class="match ${g.win ? "win" : "loss"}">
-        <div class="edge"></div>
-        <div class="champ-block">
-          ${champIcon(g.champion, 40)}
-          <div><div class="champ">${g.champion}</div><div class="vs">vs ${champIcon(g.opponentChampion, 16)} ${g.opponentChampion ?? "?"} · ${g.minutes} min</div></div>
-        </div>
-        <div class="stats">
-          <span><b>${g.kills}/${g.deaths}/${g.assists}</b> (${g.kda} KDA)</span>
-          <span>CS <b>${g.csPerMin}</b>/min</span>
-          <span>KP <b>${g.killParticipation ?? "–"}%</b></span>
-          <span>DMG <b>${g.damageShare ?? "–"}%</b></span>
-          <span>Vision <b>${g.visionPerMin}</b>/min</span>
-          ${diffTxt}
-        </div>
-        <div class="when">${g.win ? "Victory" : "Defeat"}<br>${fmtWhen(g.endedAt)}
-          <button class="btn ghost analyze-btn" data-match="${g.matchId}">Analyze</button>
+  const stat = (label, value) => `<div class="ms"><span>${label}</span><b>${value}</b></div>`;
+
+  let html = "";
+  let currentDay = null;
+  for (const g of games) {
+    const day = dayLabel(g.endedAt);
+    if (day !== currentDay) {
+      currentDay = day;
+      const dayGames = games.filter((x) => dayLabel(x.endedAt) === day);
+      const w = dayGames.filter((x) => x.win).length;
+      html += `<div class="day-sep"><span>${day}</span><i></i><em>${w}W ${dayGames.length - w}L</em></div>`;
+    }
+    const diff = g.csDiffAt14;
+    html += `<div class="match ${g.win ? "win" : "loss"}">
+      <div class="edge"></div>
+      <div class="m-champ">
+        ${champIcon(g.champion, 42)}
+        <div class="m-champ-meta">
+          <div class="champ">${g.champion}</div>
+          <div class="vs">vs ${champIcon(g.opponentChampion, 15)} ${g.opponentChampion ?? "?"}</div>
         </div>
       </div>
-      <article class="postgame prose hidden" id="pg-${g.matchId}"></article>`;
-    })
-    .join("");
+      <div class="m-kda">
+        <div class="kda-line">${g.kills} <span class="sep">/</span> <span class="d">${g.deaths}</span> <span class="sep">/</span> ${g.assists}</div>
+        <div class="kda-ratio">${g.kda} KDA</div>
+      </div>
+      <div class="m-stats">
+        ${stat("CS", `${g.cs} <em>(${g.csPerMin})</em>`)}
+        ${stat("KP", `${g.killParticipation ?? "–"}%`)}
+        ${stat("DMG", `${g.damageShare ?? "–"}%`)}
+        ${stat("Vision", g.visionPerMin)}
+        ${diff == null ? "" : stat("CS@14", `${diff > 0 ? "+" : ""}${diff}`)}
+      </div>
+      <div class="m-meta">
+        <div class="result ${g.win ? "win" : "loss"}">${g.win ? "Victory" : "Defeat"}</div>
+        <div class="when">${g.minutes} min</div>
+        <button class="btn ghost analyze-btn" data-match="${g.matchId}">Analyze</button>
+      </div>
+    </div>
+    <article class="postgame prose hidden" id="pg-${g.matchId}"></article>`;
+  }
+  $("#match-list").innerHTML = html;
 
   document.querySelectorAll(".analyze-btn").forEach((btn) =>
     btn.addEventListener("click", () => runPostGame(btn.dataset.match, btn))

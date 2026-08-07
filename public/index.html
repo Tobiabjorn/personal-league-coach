@@ -33,6 +33,10 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v2H4V6zm0 5h16v2H4v-2zm0 5h16v2H4v-2z"/></svg>
         <span>Matches</span>
       </button>
+      <button class="tab" data-tab="champions">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l2.9 6.1 6.6.9-4.8 4.6 1.2 6.6L12 17.1 6.1 20.2l1.2-6.6L2.5 9l6.6-.9L12 2z"/></svg>
+        <span>Champions</span>
+      </button>
       <button class="tab" data-tab="map">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a7 7 0 00-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 00-7-7zm0 9.5A2.5 2.5 0 1112 6.5a2.5 2.5 0 010 5z"/></svg>
         <span>Map</span>
@@ -77,6 +81,13 @@
 
       <div id="stat-tiles" class="tiles"></div>
 
+      <div class="panel" id="trends-panel">
+        <div class="panel-head">
+          <h2 class="panel-title">Progression <span class="tag">last 10 vs previous 10</span></h2>
+        </div>
+        <div id="trends" class="trends"></div>
+      </div>
+
       <div class="panel" id="focus-panel">
         <div class="panel-head">
           <div>
@@ -108,13 +119,6 @@
         </div>
       </div>
 
-      <div class="panel" id="trends-panel">
-        <div class="panel-head">
-          <h2 class="panel-title">Progression <span class="tag">last 10 vs previous 10</span></h2>
-        </div>
-        <div id="trends" class="trends"></div>
-      </div>
-
       <div class="grid-2">
         <figure class="panel">
           <div class="panel-head"><h2 class="panel-title">CS per minute <span class="tag">newest first · benchmark 7.5</span></h2></div>
@@ -131,8 +135,20 @@
         <div id="chart-lp"></div>
       </figure>
 
+    </section>
+
+    <!-- ======================= CHAMPIONS ======================= -->
+    <section id="tab-champions" class="tab-panel hidden">
+      <header class="page-head">
+        <div>
+          <h1>Champions</h1>
+          <p class="page-sub">Your pool, and how you fare against every lane opponent you've met.</p>
+        </div>
+        <button id="backfill-btn" class="btn ghost">Backfill 200 games</button>
+      </header>
+
       <figure class="panel">
-        <div class="panel-head"><h2 class="panel-title">Champion pool</h2></div>
+        <div class="panel-head"><h2 class="panel-title">Champion pool <span class="tag">ranked</span></h2></div>
         <div id="champion-table"></div>
       </figure>
 
@@ -142,7 +158,6 @@
             <h2 class="panel-title">Lane matchups</h2>
             <p class="panel-sub" id="matchup-meta"></p>
           </div>
-          <button id="backfill-btn" class="btn ghost">Backfill 200 games</button>
         </div>
         <div id="ban-priorities"></div>
         <div id="matchup-table"></div>
