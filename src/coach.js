@@ -49,17 +49,24 @@ their direct opponent (CS and gold diff), every death with its timestamp, map zo
 kills, objective timings, both scoreboards, and their season averages plus a live-sampled Challenger
 ADC benchmark for context.
 
-Write a post-game review in Markdown, under 350 words:
+Write a post-game review in Markdown, under 400 words, with exactly these four sections:
 
 **Verdict** — one or two sentences: did they play well, and did their play decide the result? Be
 honest both ways; a loss with a good individual game and a win with a sloppy one both happen.
 
-**The turning points** — 2–3 specific moments from the data, each with a timestamp. Use the lane
-curve and death list: e.g. "you were +12 CS at 10 min, then died at 11:40 in river to Kayn and the
-gold lead flipped". Name the actual champions and zones. This section is the heart of the review.
+**What you did well** — 2–3 things, each backed by a number or a specific moment. Look for real
+strengths: a lane lead they built, a fight they won, damage output, an objective they enabled, a
+recovery after falling behind, or a stat that beat their own average or the Challenger benchmark.
+Be specific ("+40 CS on Jhin by 14 min", not "good farming"). If the game genuinely had little to
+praise, say so in one line rather than inventing something — but look properly first.
 
-**What to do differently** — 2–3 concrete, repeatable rules that would have changed those moments.
-Not "play safer" — say what to do, when, and where.
+**What went wrong** — 2–3 specific moments from the data, each with a timestamp. Use the lane curve
+and death list: e.g. "you were +12 CS at 10 min, then died at 11:40 in river to Kayn and the gold
+lead flipped". Name the actual champions and zones.
+
+**Fix next game** — 1–2 concrete, repeatable rules that would have changed those moments. Not "play
+safer" — say what to do, when, and where. The app tracks measurable targets automatically, so never
+ask the player to log or count anything by hand.
 
 Ground every claim in the numbers provided. If a death cluster shares a zone or a time window, say
 so. If their team lost despite a good individual performance, say that plainly rather than inventing

@@ -320,9 +320,57 @@ function renderMatches(games) {
   );
 }
 
+// --- post-game scorecard ----------------------------------------------------
+// Computed locally from data already loaded, so it renders instantly and costs
+// nothing — the AI review below it adds the narrative.
+const SCORE_METRICS = [
+  { key: "csPerMin", label: "CS / min", avg: (a) => a.avgCsPerMin, digits: 1, better: "higher" },
+  { key: "kda", label: "KDA", avg: (a) => a.avgKda, digits: 2, better: "higher" },
+  { key: "deaths", label: "Deaths", avg: (a) => a.avgDeaths, digits: 1, better: "lower" },
+  { key: "killParticipation", label: "Kill part.", avg: (a) => a.avgKillParticipation, digits: 0, unit: "%", better: "higher" },
+  { key: "damageShare", label: "Damage share", avg: (a) => a.avgDamageShare, digits: 0, unit: "%", better: "higher" },
+  { key: "visionPerMin", label: "Vision / min", avg: (a) => a.avgVisionPerMin, digits: 2, better: "higher" },
+  { key: "csDiffAt14", label: "CS diff @14", avg: (a) => a.avgCsDiffAt14, digits: 0, better: "higher", signed: true },
+  { key: "goldDiffAt14", label: "Gold diff @14", avg: (a) => a.avgGoldDiffAt14, digits: 0, better: "higher", signed: true },
+];
+
+function scorecardHtml(game) {
+  const agg = window._agg;
+  if (!agg) return "";
+  const cells = SCORE_METRICS.map((m) => {
+    const value = game[m.key];
+    const avg = m.avg(agg);
+    if (value == null || avg == null) return "";
+    const delta = value - avg;
+    const better = m.better === "lower" ? delta < 0 : delta > 0;
+    const meaningful = Math.abs(delta) > Math.max(0.05, Math.abs(avg) * 0.04);
+    const cls = !meaningful ? "flat" : better ? "good" : "bad";
+    const sign = delta > 0 ? "+" : "";
+    return `<div class="sc-cell ${cls}">
+      <div class="sc-label">${m.label}</div>
+      <div class="sc-value">${m.signed && value > 0 ? "+" : ""}${value.toFixed(m.digits)}${m.unit ?? ""}</div>
+      <div class="sc-delta">${sign}${delta.toFixed(m.digits)} vs avg</div>
+    </div>`;
+  }).join("");
+  const strong = SCORE_METRICS.filter((m) => {
+    const v = game[m.key], a = m.avg(agg);
+    if (v == null || a == null) return false;
+    return m.better === "lower" ? v < a : v > a;
+  }).length;
+  return `<div class="scorecard">
+    <div class="sc-head">
+      <span class="section-label">This game vs your average</span>
+      <span class="sc-summary">${strong} of ${SCORE_METRICS.length} above your baseline</span>
+    </div>
+    <div class="sc-grid">${cells}</div>
+  </div>`;
+}
+
 // --- post-game review -------------------------------------------------------
 async function runPostGame(matchId, btn, { force = false } = {}) {
   const out = $(`#pg-${matchId}`);
+  const game = allGames.find((g) => g.matchId === matchId);
+  const card = game ? scorecardHtml(game) : "";
   out.classList.remove("hidden");
 
   // A saved review is shown instantly rather than paying for it twice.
@@ -331,6 +379,7 @@ async function runPostGame(matchId, btn, { force = false } = {}) {
       const { report } = await (await fetch(`/api/reports/match/${matchId}`)).json();
       if (report) {
         out.innerHTML =
+          card +
           `<div class="report-stamp muted">Saved review · ${relTime(report.createdAt)}` +
           ` <button class="btn ghost regen-btn" data-match="${matchId}">Regenerate</button></div>` +
           renderMarkdown(report.text);
@@ -351,15 +400,15 @@ async function runPostGame(matchId, btn, { force = false } = {}) {
 
   btn.disabled = true;
   btn.textContent = "Analyzing…";
-  out.innerHTML = `<p class="muted">Reading the timeline — lane curve, every death, objectives…</p>`;
+  out.innerHTML = card + `<p class="muted">Reading the timeline — lane curve, every death, objectives…</p>`;
   let buffer = "";
   try {
     await streamSse("/api/postgame", { matchId }, (delta) => {
       buffer += delta;
-      out.innerHTML = renderMarkdown(buffer);
+      out.innerHTML = card + renderMarkdown(buffer);
     });
   } catch (err) {
-    out.innerHTML = `<p style="color:var(--critical)">${err.message}</p>`;
+    out.innerHTML = card + `<p style="color:var(--critical)">${err.message}</p>`;
   } finally {
     btn.disabled = false;
     btn.textContent = "Analyze";

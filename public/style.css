@@ -382,6 +382,26 @@ td.neg { color: var(--neg); }
   margin-bottom: 10px; display: flex; align-items: center; gap: 10px;
 }
 .regen-btn { padding: 3px 9px; font-size: 10.5px; text-transform: none; letter-spacing: 0; }
+/* post-game scorecard */
+.scorecard { margin: 10px 0 14px; }
+.sc-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 8px; }
+.sc-head .section-label { margin: 0; }
+.sc-summary { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.sc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 7px; }
+.sc-cell {
+  background: var(--card-2); border: 1px solid var(--border);
+  border-left: 3px solid var(--border-strong);
+  border-radius: var(--r); padding: 7px 10px;
+}
+.sc-cell.good { border-left-color: var(--pos); }
+.sc-cell.bad { border-left-color: var(--neg); }
+.sc-cell.flat { border-left-color: var(--muted); }
+.sc-label { font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); font-weight: 650; }
+.sc-value { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.sc-delta { font-size: 10.5px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.sc-cell.good .sc-delta { color: var(--pos); }
+.sc-cell.bad .sc-delta { color: var(--neg); }
+
 .tracked-note {
   background: var(--cyan-dim); border: 1px solid rgba(56,189,248,.3);
   color: var(--cyan); border-radius: var(--r); padding: 8px 12px;
