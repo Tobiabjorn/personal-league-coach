@@ -321,9 +321,34 @@ function renderMatches(games) {
 }
 
 // --- post-game review -------------------------------------------------------
-async function runPostGame(matchId, btn) {
+async function runPostGame(matchId, btn, { force = false } = {}) {
   const out = $(`#pg-${matchId}`);
   out.classList.remove("hidden");
+
+  // A saved review is shown instantly rather than paying for it twice.
+  if (!force) {
+    try {
+      const { report } = await (await fetch(`/api/reports/match/${matchId}`)).json();
+      if (report) {
+        out.innerHTML =
+          `<div class="report-stamp muted">Saved review · ${relTime(report.createdAt)}` +
+          ` <button class="btn ghost regen-btn" data-match="${matchId}">Regenerate</button></div>` +
+          renderMarkdown(report.text);
+        out.querySelector(".regen-btn").addEventListener("click", () =>
+          runPostGame(matchId, btn, { force: true })
+        );
+        btn.textContent = "Hide";
+        btn.onclick = () => {
+          out.classList.add("hidden");
+          btn.textContent = "Analyze";
+          btn.onclick = null;
+          btn.addEventListener("click", () => runPostGame(matchId, btn), { once: true });
+        };
+        return;
+      }
+    } catch {}
+  }
+
   btn.disabled = true;
   btn.textContent = "Analyzing…";
   out.innerHTML = `<p class="muted">Reading the timeline — lane curve, every death, objectives…</p>`;
@@ -1096,7 +1121,10 @@ function renderFocus(focus) {
   clearBtn.classList.remove("hidden");
   genBtn.textContent = "Regenerate";
   const since = new Date(focus.createdAt).toLocaleDateString();
-  $("#focus-sub").textContent = `Set ${since} — games played since then are scored against each goal.`;
+  $("#focus-sub").textContent =
+    focus.source === "coach-report"
+      ? `From your coaching report, set ${since} — every game since is scored automatically.`
+      : `Set ${since} — games played since then are scored against each goal.`;
 
   list.innerHTML = focus.focuses
     .map((f) => {
@@ -1161,6 +1189,34 @@ $("#focus-clear").addEventListener("click", async () => {
 });
 
 // --- coach ----------------------------------------------------------------
+function relTime(ts) {
+  const mins = Math.round((Date.now() - ts) / 60000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins} min ago`;
+  const hrs = Math.round(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.round(hrs / 24);
+  return days === 1 ? "yesterday" : `${days} days ago`;
+}
+
+function showCoachReport(text, createdAt, tracked = false) {
+  $("#coach-output").innerHTML =
+    (createdAt ? `<div class="report-stamp muted">Generated ${relTime(createdAt)}</div>` : "") +
+    (tracked
+      ? `<div class="tracked-note">✓ Action items are tracked on the Overview tab — every game you play is scored against them automatically.</div>`
+      : "") +
+    renderMarkdown(text);
+  $("#coach-btn").textContent = createdAt ? "Regenerate" : "Coach me";
+}
+
+// Saved reports are restored on load — reopening the app shouldn't cost an API call.
+async function loadSavedCoachReport() {
+  try {
+    const { report } = await (await fetch("/api/reports/season")).json();
+    if (report) showCoachReport(report.text, report.createdAt);
+  } catch {}
+}
+
 $("#coach-btn").addEventListener("click", async () => {
   const btn = $("#coach-btn");
   const out = $("#coach-output");
@@ -1168,6 +1224,9 @@ $("#coach-btn").addEventListener("click", async () => {
   btn.textContent = "Thinking…";
   out.innerHTML = "<p class='muted'>Analyzing your last 20 ranked games…</p>";
   let buffer = "";
+  let savedAt = null;
+  let tracked = false;
+  let note = null;
   try {
     const res = await fetch("/api/coach", {
       method: "POST",
@@ -1192,15 +1251,24 @@ $("#coach-btn").addEventListener("click", async () => {
         if (data === "[DONE]") continue;
         const parsed = JSON.parse(data);
         if (parsed.error) throw new Error(parsed.error);
+        if (parsed.saved) savedAt = parsed.saved.createdAt;
+        // The server turns the report's action items into tracked goals.
+        if (parsed.focus) {
+          renderFocus(parsed.focus);
+          tracked = true;
+        }
+        if (parsed.note) note = parsed.note;
         buffer += parsed.text ?? "";
-        out.innerHTML = renderMarkdown(buffer);
+        if (parsed.text) out.innerHTML = renderMarkdown(buffer);
       }
     }
+    showCoachReport(buffer, savedAt, tracked);
+    if (note) out.insertAdjacentHTML("beforeend", `<p class="muted">${note}</p>`);
   } catch (err) {
     out.innerHTML = `<p style="color:var(--critical)">${err.message}</p>`;
   } finally {
     btn.disabled = false;
-    btn.textContent = "Coach me";
+    if (btn.textContent === "Thinking…") btn.textContent = "Coach me";
   }
 });
 
@@ -1254,6 +1322,7 @@ async function boot() {
     renderTrends(matches.games);
     renderMatches(matches.games);
     loadFocusPanel();
+    loadSavedCoachReport();
     loadLpChart();
     loadMatchups();
     loadGoal();

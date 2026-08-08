@@ -27,10 +27,26 @@ export const METRICS = {
   visionPerMin: { label: "Vision / min", unit: "", better: "higher", extract: (g) => g.visionPerMin },
   damageShare: { label: "Damage share", unit: "%", better: "higher", extract: (g) => g.damageShare },
   deaths: { label: "Deaths", unit: "", better: "lower", extract: (g) => g.deaths },
+  deathsBefore8: {
+    label: "Deaths before min 8", unit: "", better: "lower",
+    extract: (g) => (g.deathMinutes ?? []).filter((m) => m < 8).length,
+  },
   deathsBefore12: {
     label: "Deaths before min 12", unit: "", better: "lower",
     extract: (g) => (g.deathMinutes ?? []).filter((m) => m < 12).length,
   },
+  deathsBefore15: {
+    label: "Deaths before min 15", unit: "", better: "lower",
+    extract: (g) => (g.deathMinutes ?? []).filter((m) => m < 15).length,
+  },
+  deathsAfter25: {
+    label: "Deaths after min 25", unit: "", better: "lower",
+    extract: (g) => (g.deathMinutes ?? []).filter((m) => m >= 25).length,
+  },
+  goldPerMin: { label: "Gold / min", unit: "", better: "higher", extract: (g) => g.goldPerMin },
+  damagePerMin: { label: "Damage / min", unit: "", better: "higher", extract: (g) => g.damagePerMin },
+  soloKills: { label: "Solo kills", unit: "", better: "higher", extract: (g) => g.soloKills },
+  csAt14: { label: "CS at 14 min", unit: "", better: "higher", extract: (g) => g.csAt14 },
   csDiffAt14: { label: "CS diff @14", unit: "", better: "higher", extract: (g) => g.csDiffAt14 },
   goldDiffAt14: { label: "Gold diff @14", unit: "", better: "higher", extract: (g) => g.goldDiffAt14 },
   controlWards: { label: "Control wards bought", unit: "", better: "higher", extract: (g) => g.controlWards },

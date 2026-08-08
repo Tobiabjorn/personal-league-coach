@@ -18,8 +18,10 @@ pool discipline (winrate on comfort picks vs. off-picks), lane-phase deficits vs
 Structure the response in Markdown:
 1. **Verdict** — two sentences on the single biggest issue.
 2. **What the numbers say** — 3–4 findings, each citing specific stats.
-3. **Fix this week** — 2–3 concrete drills or in-game rules (measurable, e.g. "ward river bush before
-   every recall after 15 min").
+3. **Fix this week** — 2–3 concrete drills or in-game rules, each with a measurable per-game target
+   (e.g. "zero deaths before minute 8", "kill participation at or above 55%"). The app tracks these
+   targets automatically from match data, so state the target plainly and never tell the player to
+   log, tally, or track anything by hand — no spreadsheets, no notepads, no counting after games.
 4. **Champion pool call** — what to play and what to bench, based on the data.
 
 Be direct, like a good coach: no filler praise, but not harsh either. Keep it focused — the whole

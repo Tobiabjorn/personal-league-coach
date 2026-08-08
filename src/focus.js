@@ -43,6 +43,64 @@ const FOCUS_SCHEMA = {
   additionalProperties: false,
 };
 
+// Persists goals that were produced elsewhere (e.g. extracted from a coaching
+// report), attaching a baseline so progress is measured from today forward.
+export async function persistFocus(focuses, games, source = "focus") {
+  const doc = {
+    createdAt: Date.now(),
+    source,
+    focuses: focuses.slice(0, 3).map((f, i) => ({
+      id: `${Date.now()}-${i}`,
+      ...f,
+      baseline: metricAverage(f.metric, games),
+    })),
+  };
+  await fs.mkdir(path.dirname(FILE), { recursive: true });
+  await fs.writeFile(FILE, JSON.stringify(doc, null, 2));
+  return doc;
+}
+
+// Reads a written coaching report and turns its action items into the same
+// measurable goals the Focus panel tracks — so advice like "zero deaths before
+// minute 8" is scored automatically instead of by hand.
+export async function extractFocusFromReport(reportText, games) {
+  const client = new Anthropic();
+  const response = await client.beta.messages.create({
+    model: "claude-opus-5",
+    max_tokens: 3000,
+    betas: ["server-side-fallback-2026-07-01"],
+    fallbacks: "default",
+    output_config: { format: { type: "json_schema", schema: FOCUS_SCHEMA } },
+    system: `You convert a League of Legends coaching report's action items into measurable per-game
+goals that can be scored automatically from match data.
+
+Read the report and pick the 2–3 action items that are actually measurable with the available
+metrics. For each, set a realistic per-game target taken from the report where it states one
+(e.g. "KP >= 55%" becomes metric killParticipation, target 55, direction at_least).
+
+Rules:
+- Only use metrics from the schema enum. Drop advice that can't be measured (positioning, warding
+  habits, when to reset) rather than forcing it onto a loosely related metric.
+- "Zero deaths before minute 8" maps to deathsBefore8 with target 0, direction at_most.
+- Keep the label short and imperative, matching the report's own wording where possible.
+- The rationale should quote the report's reasoning in one sentence.`,
+    messages: [
+      {
+        role: "user",
+        content: `Coaching report:\n\n${reportText}\n\nMy recent per-game averages: ${JSON.stringify(
+          Object.fromEntries(Object.keys(METRICS).map((m) => [m, metricAverage(m, games)]))
+        )}`,
+      },
+    ],
+  });
+
+  if (response.stop_reason === "refusal") return null;
+  const text = response.content.find((b) => b.type === "text")?.text ?? "{}";
+  const { focuses } = JSON.parse(text);
+  if (!focuses?.length) return null;
+  return persistFocus(focuses, games, "coach-report");
+}
+
 export async function generateFocus({ rank, aggregates, games }) {
   const client = new Anthropic();
 
@@ -75,17 +133,7 @@ based on their stats. Rules:
   const text = response.content.find((b) => b.type === "text")?.text ?? "{}";
   const { focuses } = JSON.parse(text);
 
-  const doc = {
-    createdAt: Date.now(),
-    focuses: focuses.slice(0, 3).map((f, i) => ({
-      id: `${Date.now()}-${i}`,
-      ...f,
-      baseline: metricAverage(f.metric, games),
-    })),
-  };
-  await fs.mkdir(path.dirname(FILE), { recursive: true });
-  await fs.writeFile(FILE, JSON.stringify(doc, null, 2));
-  return doc;
+  return persistFocus(focuses, games, "focus-panel");
 }
 
 // Scores games played since the focus was set against each goal.
@@ -93,6 +141,7 @@ export function computeProgress(doc, games) {
   if (!doc) return null;
   return {
     createdAt: doc.createdAt,
+    source: doc.source ?? "focus-panel",
     focuses: doc.focuses.map((f) => {
       const meta = METRICS[f.metric] ?? {};
       const since = games

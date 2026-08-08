@@ -8,7 +8,10 @@ import { summarizeMatch, aggregate, laneMatchups, banPriorities } from "./src/st
 import { getChampSelect } from "./src/lcu.js";
 import { hasAnthropicKey, streamCoaching, streamPickAdvice, streamPostGame } from "./src/coach.js";
 import { buildGameReport } from "./src/postgame.js";
-import { loadFocus, clearFocus, generateFocus, computeProgress } from "./src/focus.js";
+import {
+  loadFocus, clearFocus, generateFocus, computeProgress, extractFocusFromReport,
+} from "./src/focus.js";
+import { saveReport, latestReport, reportForMatch } from "./src/reports.js";
 import { loadBenchmark, buildBenchmark, benchmarkJob } from "./src/benchmark.js";
 import { positionalEvents } from "./src/heatmap.js";
 
@@ -175,13 +178,32 @@ app.post("/api/coach", async (req, res) => {
     res.setHeader("Cache-Control", "no-cache");
     res.flushHeaders();
 
+    let full = "";
     const final = await streamCoaching(
       { rank, aggregates: aggregate(games), games, benchmark: await loadBenchmark() },
-      (delta) => res.write(`data: ${JSON.stringify({ text: delta })}\n\n`)
+      (delta) => {
+        full += delta;
+        res.write(`data: ${JSON.stringify({ text: delta })}\n\n`);
+      }
     );
 
     if (final.stop_reason === "refusal") {
       res.write(`data: ${JSON.stringify({ error: "The model declined this request." })}\n\n`);
+    } else {
+      const saved = await saveReport({ kind: "season", text: full, meta: { rank } });
+      res.write(`data: ${JSON.stringify({ saved: { createdAt: saved.createdAt } })}\n\n`);
+      // Turn the report's action items into goals the Focus panel scores
+      // automatically, so nothing has to be tracked by hand.
+      try {
+        const doc = await extractFocusFromReport(full, games);
+        if (doc) {
+          res.write(
+            `data: ${JSON.stringify({ focus: computeProgress(doc, games) })}\n\n`
+          );
+        }
+      } catch (err) {
+        res.write(`data: ${JSON.stringify({ note: `Couldn't auto-track goals: ${err.message}` })}\n\n`);
+      }
     }
     res.write("data: [DONE]\n\n");
     res.end();
@@ -310,6 +332,16 @@ app.post("/api/champselect/advice", async (req, res) => {
   }
 });
 
+// Saved reports — served on load so nothing regenerates just because the app
+// was reopened.
+app.get("/api/reports/season", async (req, res) => {
+  res.json({ report: await latestReport("season") });
+});
+
+app.get("/api/reports/match/:matchId", async (req, res) => {
+  res.json({ report: await reportForMatch(req.params.matchId) });
+});
+
 // Post-game review of a single match (defaults to the most recent ranked game).
 app.post("/api/postgame", async (req, res) => {
   if (!hasAnthropicKey()) {
@@ -339,6 +371,7 @@ app.post("/api/postgame", async (req, res) => {
     res.flushHeaders();
     res.write(`data: ${JSON.stringify({ meta: { matchId, champion: report.champion, win: report.win } })}\n\n`);
 
+    let full = "";
     const final = await streamPostGame(
       {
         report,
@@ -346,10 +379,20 @@ app.post("/api/postgame", async (req, res) => {
         benchmark: await loadBenchmark(),
         focus: focusDoc,
       },
-      (delta) => res.write(`data: ${JSON.stringify({ text: delta })}\n\n`)
+      (delta) => {
+        full += delta;
+        res.write(`data: ${JSON.stringify({ text: delta })}\n\n`);
+      }
     );
     if (final.stop_reason === "refusal") {
       res.write(`data: ${JSON.stringify({ error: "The model declined this request." })}\n\n`);
+    } else {
+      await saveReport({
+        kind: "postgame",
+        matchId,
+        text: full,
+        meta: { champion: report.champion, win: report.win },
+      });
     }
     res.write("data: [DONE]\n\n");
     res.end();

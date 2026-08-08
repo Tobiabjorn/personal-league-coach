@@ -377,6 +377,16 @@ td.neg { color: var(--neg); }
   .live-rank, .live-hist { grid-column: 2; }
 }
 .advice-stamp { font-size: 10px; text-transform: uppercase; letter-spacing: 0.07em; margin-bottom: 4px; }
+.report-stamp {
+  font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.07em;
+  margin-bottom: 10px; display: flex; align-items: center; gap: 10px;
+}
+.regen-btn { padding: 3px 9px; font-size: 10.5px; text-transform: none; letter-spacing: 0; }
+.tracked-note {
+  background: var(--cyan-dim); border: 1px solid rgba(56,189,248,.3);
+  color: var(--cyan); border-radius: var(--r); padding: 8px 12px;
+  font-size: 12.5px; font-weight: 600; margin-bottom: 12px;
+}
 
 /* ============================ map ============================ */
 .map-layout { display: grid; grid-template-columns: minmax(0, 1.05fr) 1fr; gap: 24px; align-items: start; }
