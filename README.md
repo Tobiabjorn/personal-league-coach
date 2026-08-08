@@ -19,10 +19,18 @@ death timing, lane diffs), and uses Claude to generate concrete coaching advice.
 copy .env.example .env
 :: paste your keys into .env
 npm install
-npm start
+npm run icon
+npm run install-shortcut
 ```
 
-Open http://localhost:3131.
+That puts a **LoL Coach** icon on your Desktop and in the Start Menu. Double-click it — the app
+opens in its own window and starts the server itself; there's nothing else to run.
+
+Prefer the browser? `npm start` then open http://localhost:3131. `npm run app` launches the
+desktop window without creating shortcuts.
+
+> If `npm install` finishes but `node_modules/electron/dist` is missing, the binary download was
+> skipped — run `node node_modules/electron/install.js` to fetch it.
 
 ## What it shows
 

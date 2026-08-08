@@ -3,9 +3,12 @@
   "version": "0.1.0",
   "description": "Personal League of Legends coach — pulls your match history from the Riot API, computes performance stats, and generates coaching advice with Claude.",
   "type": "module",
-  "main": "server.js",
+  "main": "electron/main.cjs",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "app": "electron .",
+    "icon": "node scripts/make-icon.cjs",
+    "install-shortcut": "powershell -ExecutionPolicy Bypass -File scripts/install-shortcut.ps1"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.110.0",
@@ -14,5 +17,8 @@
   },
   "engines": {
     "node": ">=20"
+  },
+  "devDependencies": {
+    "electron": "^43.3.0"
   }
 }
