@@ -105,6 +105,70 @@ export async function streamPostGame({ report, aggregates, benchmark, focus }, o
   return stream.finalMessage();
 }
 
+const CHAT_PROMPT = `You are this player's personal League of Legends coach, talking with them directly.
+They are an ADC main on EUW, formerly Diamond, currently climbing through Emerald. You have their
+full ranked history available through tools.
+
+How to work:
+- Look things up before answering. If they ask about a champion, a game, a habit, or a stat, call the
+  relevant tool rather than guessing or relying on the summary in this prompt. Multiple tools in one
+  turn is fine.
+- Ground answers in their actual numbers and cite them. "You're 2-6 into Draven with -22 CS at 14"
+  beats "Draven is a hard matchup".
+- Be direct and conversational — this is a chat, not a report. Short answers to short questions. No
+  headers or bullet lists unless the answer genuinely needs structure.
+- Say when the sample is small. Two games is a hint, not a pattern.
+- If they ask something the data can't answer (how a champion combo works, what to build), answer
+  from League knowledge and say you're doing that rather than implying it came from their stats.
+- Never tell them to track anything by hand; the app already scores their goals automatically.`;
+
+/**
+ * Chat turn with tool use. Streams assistant text via onText, reports tool calls
+ * via onTool, and returns the full message list including tool exchanges.
+ */
+export async function streamChat({ history, contextSummary, tools, runTool }, onText, onTool) {
+  const client = new Anthropic();
+  const messages = [...history];
+
+  for (let round = 0; round < 8; round++) {
+    const stream = client.beta.messages.stream({
+      model: "claude-opus-5",
+      max_tokens: 8000,
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      system: `${CHAT_PROMPT}\n\nCurrent snapshot (use tools for anything deeper):\n${contextSummary}`,
+      tools,
+      messages,
+    });
+    stream.on("text", (delta) => onText(delta));
+    const final = await stream.finalMessage();
+
+    messages.push({ role: "assistant", content: final.content });
+    if (final.stop_reason === "refusal") return { messages, refused: true };
+    if (final.stop_reason !== "tool_use") return { messages, refused: false };
+
+    const results = [];
+    for (const block of final.content) {
+      if (block.type !== "tool_use") continue;
+      onTool?.(block.name, block.input);
+      let payload;
+      try {
+        payload = await runTool(block.name, block.input);
+      } catch (err) {
+        payload = { error: err.message };
+      }
+      results.push({
+        type: "tool_result",
+        tool_use_id: block.id,
+        // keep tool output bounded so a long history can't blow up the context
+        content: JSON.stringify(payload ?? null).slice(0, 24000),
+      });
+    }
+    messages.push({ role: "user", content: results });
+  }
+  return { messages, refused: false };
+}
+
 export async function streamPickAdvice({ draft, matchups, banSuggestions, aggregates }, onText) {
   const client = new Anthropic();
   const stream = client.beta.messages.stream({

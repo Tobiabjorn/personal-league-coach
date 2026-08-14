@@ -1012,7 +1012,8 @@ document.querySelectorAll(".tab").forEach((btn) =>
   })
 );
 
-async function streamSse(url, body, onText) {
+/** onEvent, when given, receives every parsed SSE payload (tool notices etc.). */
+async function streamSse(url, body, onText, onEvent) {
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -1036,7 +1037,8 @@ async function streamSse(url, body, onText) {
       if (data === "[DONE]") continue;
       const parsed = JSON.parse(data);
       if (parsed.error) throw new Error(parsed.error);
-      onText(parsed.text ?? "");
+      onEvent?.(parsed);
+      if (parsed.text) onText(parsed.text);
     }
   }
 }
@@ -1321,6 +1323,106 @@ $("#coach-btn").addEventListener("click", async () => {
   }
 });
 
+// --- chat with the coach ----------------------------------------------------
+const TOOL_LABELS = {
+  list_games: "searching your games",
+  get_game_detail: "pulling up that game's timeline",
+  get_matchup: "checking your matchup record",
+  get_position_stats: "mapping where you die",
+  get_metric_history: "tracking that stat over time",
+  get_benchmark_and_goals: "comparing to Challenger and your goals",
+};
+
+let chatBusy = false;
+
+function chatBubble(role, html, cls = "") {
+  const el = document.createElement("div");
+  el.className = `bubble ${role} ${cls}`;
+  el.innerHTML = html;
+  $("#chat-log").append(el);
+  $("#chat-log").scrollTop = $("#chat-log").scrollHeight;
+  return el;
+}
+
+async function loadChatHistory() {
+  try {
+    const { messages } = await (await fetch("/api/chat")).json();
+    $("#chat-log").innerHTML = "";
+    for (const m of messages) {
+      chatBubble(m.role === "user" ? "user" : "coach", m.role === "user" ? escapeHtml(m.text) : renderMarkdown(m.text));
+    }
+    $("#chat-suggestions").classList.toggle("hidden", messages.length > 0);
+  } catch {}
+}
+
+const escapeHtml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+async function sendChat(message) {
+  if (chatBusy || !message.trim()) return;
+  chatBusy = true;
+  $("#chat-send").disabled = true;
+  $("#chat-suggestions").classList.add("hidden");
+  chatBubble("user", escapeHtml(message));
+
+  const bubble = chatBubble("coach", `<span class="thinking">Thinking…</span>`);
+  let buffer = "";
+  let toolNote = "";
+  try {
+    await streamSse("/api/chat", { message }, () => {}, (parsed) => {
+      if (parsed.tool) {
+        toolNote = `<div class="tool-note">↻ ${TOOL_LABELS[parsed.tool] ?? parsed.tool}…</div>`;
+        // A tool call splits the reply; without a break the preamble runs
+        // straight into the answer that follows it.
+        if (buffer && !buffer.endsWith("\n\n")) buffer += "\n\n";
+        else if (!buffer) bubble.innerHTML = toolNote;
+      }
+      if (parsed.text) {
+        buffer += parsed.text;
+        bubble.innerHTML = toolNote + renderMarkdown(buffer);
+        $("#chat-log").scrollTop = $("#chat-log").scrollHeight;
+      }
+    });
+    if (!buffer) bubble.innerHTML = `<span class="muted">No reply.</span>`;
+  } catch (err) {
+    bubble.innerHTML = `<span style="color:var(--critical)">${err.message}</span>`;
+  } finally {
+    chatBusy = false;
+    $("#chat-send").disabled = false;
+    $("#chat-input").focus();
+  }
+}
+
+$("#chat-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const input = $("#chat-input");
+  const msg = input.value;
+  input.value = "";
+  input.style.height = "auto";
+  sendChat(msg);
+});
+
+$("#chat-input").addEventListener("input", (e) => {
+  e.target.style.height = "auto";
+  e.target.style.height = Math.min(e.target.scrollHeight, 160) + "px";
+});
+
+$("#chat-input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    $("#chat-form").requestSubmit();
+  }
+});
+
+document.querySelectorAll("#chat-suggestions .chip").forEach((chip) =>
+  chip.addEventListener("click", () => sendChat(chip.textContent))
+);
+
+$("#chat-clear").addEventListener("click", async () => {
+  await fetch("/api/chat", { method: "DELETE" });
+  $("#chat-log").innerHTML = "";
+  $("#chat-suggestions").classList.remove("hidden");
+});
+
 // --- boot -----------------------------------------------------------------
 async function boot() {
   const config = await (await fetch("/api/config")).json();
@@ -1372,6 +1474,7 @@ async function boot() {
     renderMatches(matches.games);
     loadFocusPanel();
     loadSavedCoachReport();
+    loadChatHistory();
     loadLpChart();
     loadMatchups();
     loadGoal();

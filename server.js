@@ -1,4 +1,10 @@
-import "dotenv/config";
+// override:true so this project's .env always wins over machine- or user-level
+// environment variables. Without it a stale ANTHROPIC_API_KEY or RIOT_API_KEY
+// set in Windows silently shadows the file and the app fails with a confusing
+// 401 while the key in .env is perfectly valid.
+import dotenv from "dotenv";
+dotenv.config({ override: true });
+
 import express from "express";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -6,12 +12,17 @@ import { fileURLToPath } from "node:url";
 import * as riot from "./src/riot.js";
 import { summarizeMatch, aggregate, laneMatchups, banPriorities } from "./src/stats.js";
 import { getChampSelect } from "./src/lcu.js";
-import { hasAnthropicKey, streamCoaching, streamPickAdvice, streamPostGame } from "./src/coach.js";
+import {
+  hasAnthropicKey, streamCoaching, streamPickAdvice, streamPostGame, streamChat,
+} from "./src/coach.js";
 import { buildGameReport } from "./src/postgame.js";
 import {
   loadFocus, clearFocus, generateFocus, computeProgress, extractFocusFromReport,
 } from "./src/focus.js";
-import { saveReport, latestReport, reportForMatch } from "./src/reports.js";
+import {
+  saveReport, latestReport, reportForMatch, loadChat, saveChat, clearChat,
+} from "./src/reports.js";
+import { TOOL_DEFS, makeToolRunner } from "./src/chat-tools.js";
 import { loadBenchmark, buildBenchmark, benchmarkJob } from "./src/benchmark.js";
 import { positionalEvents } from "./src/heatmap.js";
 
@@ -43,7 +54,16 @@ async function loadGames(count, queue = 420) {
 
 function sendError(res, err) {
   const status = err.status && err.status >= 400 && err.status < 600 ? err.status : 500;
-  res.status(status).json({ error: err.message });
+  let message = err.message;
+  // Riot errors already carry a helpful message; an unlabelled 401 is Anthropic.
+  if (status === 401 && !/riot/i.test(message)) {
+    message =
+      "Anthropic rejected the API key. Check ANTHROPIC_API_KEY in .env — note that a key set " +
+      "in your Windows environment variables can shadow the file if the app wasn't restarted.";
+  } else if (status === 429) {
+    message = "Rate limited. Wait a moment and try again.";
+  }
+  res.status(status).json({ error: message });
 }
 
 app.get("/api/config", (req, res) => {
@@ -319,6 +339,102 @@ app.post("/api/champselect/advice", async (req, res) => {
     );
     if (final.stop_reason === "refusal") {
       res.write(`data: ${JSON.stringify({ error: "The model declined this request." })}\n\n`);
+    }
+    res.write("data: [DONE]\n\n");
+    res.end();
+  } catch (err) {
+    if (res.headersSent) {
+      res.write(`data: ${JSON.stringify({ error: err.message })}\n\n`);
+      res.end();
+    } else {
+      sendError(res, err);
+    }
+  }
+});
+
+// --- chat with the coach ----------------------------------------------------
+// The transcript is stored so a conversation survives closing the app. Only
+// user/assistant text is sent to the client; tool exchanges stay server-side.
+function visibleTranscript(messages) {
+  return messages
+    .map((m) => {
+      const text = Array.isArray(m.content)
+        ? m.content.filter((b) => b.type === "text").map((b) => b.text).join("")
+        : m.content;
+      return { role: m.role, text: typeof text === "string" ? text : "" };
+    })
+    .filter((m) => m.text.trim());
+}
+
+app.get("/api/chat", async (req, res) => {
+  res.json({ messages: visibleTranscript(await loadChat()) });
+});
+
+app.delete("/api/chat", async (req, res) => {
+  await clearChat();
+  res.json({ messages: [] });
+});
+
+app.post("/api/chat", async (req, res) => {
+  if (!hasAnthropicKey()) {
+    return res.status(400).json({ error: "ANTHROPIC_API_KEY is not set in .env" });
+  }
+  const userMessage = (req.body?.message ?? "").trim();
+  if (!userMessage) return res.status(400).json({ error: "Empty message." });
+
+  try {
+    const account = await riot.getAccount();
+    const history = await loadChat();
+    history.push({ role: "user", content: userMessage });
+
+    const { games } = await loadGames(20);
+    const entries = await riot.getLeagueEntries(account.puuid);
+    const solo = entries.find((e) => e.queueType === "RANKED_SOLO_5x5");
+    const agg = aggregate(games);
+    const focusDoc = await loadFocus();
+    const contextSummary = JSON.stringify(
+      {
+        rank: solo ? `${solo.tier} ${solo.rank} ${solo.leaguePoints} LP (${solo.wins}W ${solo.losses}L)` : "Unranked",
+        last20: agg && {
+          winrate: agg.winrate,
+          csPerMin: agg.avgCsPerMin,
+          kda: agg.avgKda,
+          killParticipation: agg.avgKillParticipation,
+          damageShare: agg.avgDamageShare,
+          visionPerMin: agg.avgVisionPerMin,
+          deaths: agg.avgDeaths,
+        },
+        championPool: agg?.champions?.slice(0, 6),
+        activeGoals: focusDoc?.focuses?.map((f) => `${f.label} (${f.metric} ${f.direction} ${f.target})`),
+      },
+      null,
+      1
+    );
+
+    const runTool = makeToolRunner({
+      loadGames,
+      loadCachedGames,
+      riot,
+      account,
+      riotId: riot.riotId(),
+      benchmark: loadBenchmark,
+      focusProgress: async () => computeProgress(await loadFocus(), games),
+    });
+
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.flushHeaders();
+
+    const { messages, refused } = await streamChat(
+      { history, contextSummary, tools: TOOL_DEFS, runTool },
+      (delta) => res.write(`data: ${JSON.stringify({ text: delta })}\n\n`),
+      (name) => res.write(`data: ${JSON.stringify({ tool: name })}\n\n`)
+    );
+
+    if (refused) {
+      res.write(`data: ${JSON.stringify({ error: "The model declined this request." })}\n\n`);
+    } else {
+      await saveChat(messages);
     }
     res.write("data: [DONE]\n\n");
     res.end();

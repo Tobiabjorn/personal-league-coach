@@ -45,3 +45,24 @@ export async function reportForMatch(matchId) {
 export async function allReports() {
   return readAll();
 }
+
+// --- chat transcript ---------------------------------------------------------
+const CHAT_FILE = path.join(path.dirname(FILE), "chat.json");
+const MAX_TURNS = 60; // keeps the file (and the replayed context) bounded
+
+export async function loadChat() {
+  try {
+    return JSON.parse(await fs.readFile(CHAT_FILE, "utf8"));
+  } catch {
+    return [];
+  }
+}
+
+export async function saveChat(messages) {
+  await fs.mkdir(path.dirname(CHAT_FILE), { recursive: true });
+  await fs.writeFile(CHAT_FILE, JSON.stringify(messages.slice(-MAX_TURNS), null, 2));
+}
+
+export async function clearChat() {
+  await fs.rm(CHAT_FILE, { force: true });
+}

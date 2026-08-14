@@ -257,6 +257,31 @@
       <div class="panel">
         <article id="coach-output" class="prose"></article>
       </div>
+
+      <div class="panel chat-panel">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title">Ask your coach</h2>
+            <p class="panel-sub">It can look up your games, matchups, death positions and goals to answer.</p>
+          </div>
+          <button id="chat-clear" class="btn ghost">Clear chat</button>
+        </div>
+
+        <div id="chat-log" class="chat-log"></div>
+
+        <div id="chat-suggestions" class="chat-suggestions">
+          <button class="chip">How do I do against Draven?</button>
+          <button class="chip">What went wrong in my last game?</button>
+          <button class="chip">Where am I dying most after 20 minutes?</button>
+          <button class="chip">Is my CS actually improving?</button>
+          <button class="chip">Should I keep playing Kai'Sa or swap to Jinx?</button>
+        </div>
+
+        <form id="chat-form" class="chat-form">
+          <textarea id="chat-input" rows="1" placeholder="Ask about a game, a matchup, a habit…"></textarea>
+          <button type="submit" class="btn primary" id="chat-send">Send</button>
+        </form>
+      </div>
     </section>
 
   </main>
