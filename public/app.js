@@ -25,6 +25,53 @@ async function loadChampionMap() {
 
 // Games loaded at boot, reused by the live scout for matchup history.
 let allGames = [];
+
+// --- roles ------------------------------------------------------------------
+// Averages only mean something within a role, so the Overview shows one role
+// at a time. It defaults to the role played most in the loaded games.
+const ROLE_NAMES = { TOP: "Top", JUNGLE: "Jungle", MIDDLE: "Mid", BOTTOM: "ADC", UTILITY: "Support" };
+const roleName = (role) => ROLE_NAMES[role] ?? "All roles";
+let matchData = null; // last /api/matches payload
+let currentRole = null;
+let benchmarkData = null; // last /api/benchmark payload
+
+const roleGames = (role = currentRole) => (role ? allGames.filter((g) => g.role === role) : allGames);
+const roleAgg = (role = currentRole) => matchData?.aggregatesByRole?.[role] ?? matchData?.aggregates ?? null;
+
+// Challenger averages for a role. Benchmarks built before the per-role
+// rebuild only hold ADC numbers. Mirrors src/benchmark.js benchmarkMetrics.
+function benchFor(role = currentRole) {
+  const b = benchmarkData;
+  if (!b || !role) return null;
+  if (b.roles) return b.roles[role]?.metrics ?? null;
+  return role === "BOTTOM" ? b.metrics ?? null : null;
+}
+
+function renderRoleSwitch() {
+  const roles = matchData?.aggregates?.roles ?? [];
+  const el = $("#role-switch");
+  el.classList.toggle("hidden", roles.length < 2);
+  el.innerHTML = roles
+    .map(
+      (r) =>
+        `<button class="seg-btn${r.role === currentRole ? " active" : ""}" data-role="${r.role}">${roleName(r.role)} <span class="seg-count">${r.games}</span></button>`
+    )
+    .join("");
+  el.querySelectorAll(".seg-btn").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      currentRole = btn.dataset.role;
+      renderRoleView();
+    })
+  );
+}
+
+// Everything on the Overview that depends on the selected role.
+function renderRoleView() {
+  renderRoleSwitch();
+  renderOverview();
+  renderTrends(roleGames());
+  renderGoal();
+}
 function champIcon(name, size = 32) {
   if (!name) return "";
   const id = DD_FIXES[name] ?? name;
@@ -157,9 +204,10 @@ function divisionName(abs) {
 }
 
 const TREND_METRICS = [
-  { key: "csPerMin", label: "CS/min", better: "higher", digits: 1 },
+  { key: "csPerMin", label: "CS/min", better: "higher", digits: 1, roles: (r) => r !== "UTILITY" },
   { key: "killParticipation", label: "KP%", better: "higher", digits: 0 },
   { key: "visionPerMin", label: "Vision/min", better: "higher", digits: 2 },
+  { key: "controlWards", label: "Control wards", better: "higher", digits: 1, roles: (r) => r === "UTILITY" },
   { key: "deaths", label: "Deaths", better: "lower", digits: 1 },
   { key: "kda", label: "KDA", better: "higher", digits: 1 },
   { key: "damageShare", label: "DMG share%", better: "higher", digits: 0 },
@@ -167,17 +215,18 @@ const TREND_METRICS = [
 
 function renderTrends(games) {
   const panel = $("#trends-panel");
-  if (games.length < 14) {
-    panel.classList.add("hidden");
-    return;
-  }
+  panel.classList.toggle("hidden", games.length < 14);
+  if (games.length < 14) return;
   const half = Math.floor(games.length / 2);
+  $("#trends-tag").textContent = `${roleName(currentRole)} · last ${half} vs previous ${half}`;
+  // A support's CS says nothing; their control wards do.
+  const metrics = TREND_METRICS.filter((m) => !m.roles || m.roles(currentRole));
   const recent = games.slice(0, half), previous = games.slice(half, half * 2);
   const avg = (list, key) => {
     const v = list.map((g) => g[key]).filter((x) => x != null);
     return v.reduce((s, x) => s + x, 0) / (v.length || 1);
   };
-  $("#trends").innerHTML = TREND_METRICS.map((m) => {
+  $("#trends").innerHTML = metrics.map((m) => {
     const now = avg(recent, m.key), before = avg(previous, m.key);
     const delta = now - before;
     const improving = m.better === "higher" ? delta > 0 : delta < 0;
@@ -197,38 +246,60 @@ function tile(label, value, sub = "", dir = "") {
   return `<div class="tile"><div class="label">${label}</div><div class="value ${dir}">${value}</div><div class="sub">${sub}</div></div>`;
 }
 
-function renderOverview(data, rankText) {
-  const a = data.aggregates;
-  if (!a) return;
+function renderOverview() {
+  const all = matchData?.aggregates; // every role: streak, form, champion pool
+  const a = roleAgg(); // the selected role: everything that is an average
+  if (!all || !a) return;
+  const games = roleGames();
+  const support = currentRole === "UTILITY";
+  const bench = benchFor();
+  const vsChallenger = (key, unit = "") =>
+    bench?.[key] != null ? `Challenger ${roleName(currentRole)}: ${bench[key]}${unit}` : "";
 
-  const form = a.recentForm
+  const form = all.recentForm
     .map((r) => `<span class="${r.toLowerCase()}">${r}</span>`)
     .join("");
 
   $("#stat-tiles").innerHTML =
-    tile("Winrate", `${a.winrate}%`, `${a.wins}W ${a.losses}L · last ${a.games}`, a.winrate >= 50 ? "up" : "down") +
-    tile("Streak", `${a.streak.length}${a.streak.type}`, a.streak.type === "W" ? "keep it rolling" : "consider a break", a.streak.type === "W" ? "up" : "down") +
-    tile("CS / min", a.avgCsPerMin, "benchmark 7.5+") +
-    tile("Kill participation", `${a.avgKillParticipation}%`, "benchmark 55%+") +
-    tile("Vision / min", a.avgVisionPerMin, "benchmark 1.0+") +
-    tile("Deaths / game", a.avgDeaths, `gold diff @14: ${a.avgGoldDiffAt14 > 0 ? "+" : ""}${a.avgGoldDiffAt14}`) +
+    tile("Winrate", `${a.winrate}%`, `${a.wins}W ${a.losses}L · last ${a.games} as ${roleName(currentRole)}`, a.winrate >= 50 ? "up" : "down") +
+    tile("Streak", `${all.streak.length}${all.streak.type}`, all.streak.type === "W" ? "keep it rolling" : "consider a break", all.streak.type === "W" ? "up" : "down") +
+    (support
+      ? tile("Control wards / game", a.avgControlWards, vsChallenger("controlWards"))
+      : tile("CS / min", a.avgCsPerMin, vsChallenger("csPerMin"))) +
+    tile("Kill participation", `${Math.round(a.avgKillParticipation)}%`, vsChallenger("killParticipation", "%")) +
+    tile("Vision / min", a.avgVisionPerMin, vsChallenger("visionPerMin")) +
+    tile(
+      "Deaths / game",
+      a.avgDeaths,
+      support || a.avgGoldDiffAt14 == null
+        ? vsChallenger("deaths")
+        : `gold diff @14: ${a.avgGoldDiffAt14 > 0 ? "+" : ""}${a.avgGoldDiffAt14}`
+    ) +
     `<div class="tile tile-wide">
        <div class="label">Recent form</div>
        <div class="form-strip">${form}</div>
-       <div class="sub">last ${a.recentForm.length} games · newest first</div>
+       <div class="sub">last ${all.recentForm.length} games, all roles · newest first</div>
      </div>`;
 
-  barChart($("#chart-cs"), data.games.map((g, i) => ({
-    value: g.csPerMin,
+  // The per-game chart follows the stat that defines the role: vision for a
+  // support, farm for everyone else.
+  const chart = support
+    ? { key: "visionPerMin", title: "Vision per minute", unit: "vision/min" }
+    : { key: "csPerMin", title: "CS per minute", unit: "CS/min" };
+  const benchValue = bench?.[chart.key] ?? null;
+  $("#chart-main-title").innerHTML =
+    `${chart.title} <span class="tag">${roleName(currentRole)} · newest first${benchValue != null ? ` · Challenger ${benchValue}` : ""}</span>`;
+  barChart($("#chart-cs"), games.map((g, i) => ({
+    value: g[chart.key],
     loss: !g.win,
-    label: i === 0 ? "new" : i === data.games.length - 1 ? "old" : "",
+    label: i === 0 ? "new" : i === games.length - 1 ? "old" : "",
     g,
   })), {
-    benchmark: 7.5,
-    yLabel: "CS per minute per game",
+    benchmark: benchValue,
+    yLabel: `${chart.title} per game`,
     tooltipFor: (p) =>
       `<b>${p.g.champion} ${p.g.win ? "win" : "loss"} vs ${p.g.opponentChampion ?? "?"}</b>` +
-      `${p.g.csPerMin} CS/min · ${p.g.kills}/${p.g.deaths}/${p.g.assists} · ${p.g.minutes} min`,
+      `${p.g[chart.key]} ${chart.unit} · ${p.g.kills}/${p.g.deaths}/${p.g.assists} · ${p.g.minutes} min`,
   });
 
   const buckets = a.deathBuckets;
@@ -240,11 +311,11 @@ function renderOverview(data, rankText) {
   }
   barChart($("#chart-deaths"), series, {
     yLabel: "Deaths by game minute",
-    tooltipFor: (p) => `<b>Minutes ${p.bucket}–${p.bucket + 5}</b>${p.value} deaths across ${a.games} games`,
+    tooltipFor: (p) => `<b>Minutes ${p.bucket}–${p.bucket + 5}</b>${p.value} deaths across ${a.games} ${roleName(currentRole)} games`,
   });
 
   // Sidebar identity: use the most-played champion as the avatar (no extra API call).
-  const topChamp = a.champions[0]?.champion;
+  const topChamp = all.champions[0]?.champion;
   if (topChamp) {
     $("#profile-avatar").style.backgroundImage =
       `url("https://ddragon.leagueoflegends.com/cdn/${ddVersion}/img/champion/${DD_FIXES[topChamp] ?? topChamp}.png")`;
@@ -252,11 +323,11 @@ function renderOverview(data, rankText) {
   $("#foot-patch").textContent = ddVersion;
 
   $("#champion-table").innerHTML = `<table>
-    <thead><tr><th>Champion</th><th>Games</th><th>Winrate</th><th>KDA</th><th>CS/min</th></tr></thead>
-    <tbody>${a.champions
+    <thead><tr><th>Champion</th><th>Role</th><th>Games</th><th>Winrate</th><th>KDA</th><th>CS/min</th></tr></thead>
+    <tbody>${all.champions
       .map(
         (c) =>
-          `<tr><td><span class="champ-cell">${champIcon(c.champion, 28)}${c.champion}</span></td><td>${c.games}</td><td>${c.winrate}%</td><td>${c.kda}</td><td>${c.csPerMin}</td></tr>`
+          `<tr><td><span class="champ-cell">${champIcon(c.champion, 28)}${c.champion}</span></td><td class="muted">${roleName(c.role)}</td><td>${c.games}</td><td class="${c.winrate >= 50 ? "pos" : "neg"}">${c.winrate}%</td><td>${c.kda}</td><td>${c.role === "UTILITY" ? "–" : c.csPerMin}</td></tr>`
       )
       .join("")}</tbody>
   </table>`;
@@ -290,7 +361,7 @@ function renderMatches(games) {
       <div class="m-champ">
         ${champIcon(g.champion, 42)}
         <div class="m-champ-meta">
-          <div class="champ">${g.champion}</div>
+          <div class="champ">${g.champion} <span class="role-tag">${roleName(g.role)}</span></div>
           <div class="vs">vs ${champIcon(g.opponentChampion, 15)} ${g.opponentChampion ?? "?"}</div>
         </div>
       </div>
@@ -299,11 +370,13 @@ function renderMatches(games) {
         <div class="kda-ratio">${g.kda} KDA</div>
       </div>
       <div class="m-stats">
-        ${stat("CS", `${g.cs} <em>(${g.csPerMin})</em>`)}
+        ${g.role === "UTILITY"
+          ? stat("Wards", `${g.wardsPlaced} <em>(${g.controlWards} ctrl)</em>`)
+          : stat("CS", `${g.cs} <em>(${g.csPerMin})</em>`)}
         ${stat("KP", `${g.killParticipation ?? "–"}%`)}
         ${stat("DMG", `${g.damageShare ?? "–"}%`)}
         ${stat("Vision", g.visionPerMin)}
-        ${diff == null ? "" : stat("CS@14", `${diff > 0 ? "+" : ""}${diff}`)}
+        ${diff == null || g.role === "UTILITY" ? "" : stat("CS@14", `${diff > 0 ? "+" : ""}${diff}`)}
       </div>
       <div class="m-meta">
         <div class="result ${g.win ? "win" : "loss"}">${g.win ? "Victory" : "Defeat"}</div>
@@ -323,21 +396,26 @@ function renderMatches(games) {
 // --- post-game scorecard ----------------------------------------------------
 // Computed locally from data already loaded, so it renders instantly and costs
 // nothing — the AI review below it adds the narrative.
+// `roles` limits a metric to the roles where it says something.
+const LANER = (r) => r !== "UTILITY";
 const SCORE_METRICS = [
-  { key: "csPerMin", label: "CS / min", avg: (a) => a.avgCsPerMin, digits: 1, better: "higher" },
+  { key: "csPerMin", label: "CS / min", avg: (a) => a.avgCsPerMin, digits: 1, better: "higher", roles: LANER },
   { key: "kda", label: "KDA", avg: (a) => a.avgKda, digits: 2, better: "higher" },
   { key: "deaths", label: "Deaths", avg: (a) => a.avgDeaths, digits: 1, better: "lower" },
   { key: "killParticipation", label: "Kill part.", avg: (a) => a.avgKillParticipation, digits: 0, unit: "%", better: "higher" },
   { key: "damageShare", label: "Damage share", avg: (a) => a.avgDamageShare, digits: 0, unit: "%", better: "higher" },
   { key: "visionPerMin", label: "Vision / min", avg: (a) => a.avgVisionPerMin, digits: 2, better: "higher" },
-  { key: "csDiffAt14", label: "CS diff @14", avg: (a) => a.avgCsDiffAt14, digits: 0, better: "higher", signed: true },
-  { key: "goldDiffAt14", label: "Gold diff @14", avg: (a) => a.avgGoldDiffAt14, digits: 0, better: "higher", signed: true },
+  { key: "controlWards", label: "Control wards", avg: (a) => a.avgControlWards, digits: 1, better: "higher", roles: (r) => r === "UTILITY" },
+  { key: "csDiffAt14", label: "CS diff @14", avg: (a) => a.avgCsDiffAt14, digits: 0, better: "higher", signed: true, roles: LANER },
+  { key: "goldDiffAt14", label: "Gold diff @14", avg: (a) => a.avgGoldDiffAt14, digits: 0, better: "higher", signed: true, roles: LANER },
 ];
 
 function scorecardHtml(game) {
-  const agg = window._agg;
+  // Compared with your other games in the same role, never a mix of roles.
+  const agg = matchData?.aggregatesByRole?.[game.role];
   if (!agg) return "";
-  const cells = SCORE_METRICS.map((m) => {
+  const metrics = SCORE_METRICS.filter((m) => !m.roles || m.roles(game.role));
+  const cells = metrics.map((m) => {
     const value = game[m.key];
     const avg = m.avg(agg);
     if (value == null || avg == null) return "";
@@ -352,15 +430,15 @@ function scorecardHtml(game) {
       <div class="sc-delta">${sign}${delta.toFixed(m.digits)} vs avg</div>
     </div>`;
   }).join("");
-  const strong = SCORE_METRICS.filter((m) => {
+  const strong = metrics.filter((m) => {
     const v = game[m.key], a = m.avg(agg);
     if (v == null || a == null) return false;
     return m.better === "lower" ? v < a : v > a;
   }).length;
   return `<div class="scorecard">
     <div class="sc-head">
-      <span class="section-label">This game vs your average</span>
-      <span class="sc-summary">${strong} of ${SCORE_METRICS.length} above your baseline</span>
+      <span class="section-label">This game vs your ${roleName(game.role)} average</span>
+      <span class="sc-summary">${strong} of ${metrics.length} above your baseline</span>
     </div>
     <div class="sc-grid">${cells}</div>
   </div>`;
@@ -662,30 +740,35 @@ async function loadMap() {
   }
 }
 
-// --- goal: challenger ADC benchmark -----------------------------------------
-// Each skill maps a raw metric onto a 0–100 score using the SAME scale for you
-// and the benchmark, so the two radar shapes are directly comparable. `full` is
-// the value that scores 100 — set beyond Challenger level so there's headroom.
+// --- goal: challenger benchmark for the selected role ------------------------
+// Every skill is scored relative to the Challenger average for the same role,
+// which always sits at PAR. That keeps one scale working for every role — a
+// support's 2.5 vision/min and an ADC's 0.7 are both "at Challenger level".
+const PAR = 75;
 const SKILLS = [
-  { key: "kda", skill: "Fighting", metric: "KDA", you: (a) => a.avgKda, full: 6, digits: 1, better: "higher" },
-  { key: "csPerMin", skill: "Farming", metric: "CS / min", you: (a) => a.avgCsPerMin, full: 10, digits: 1, better: "higher" },
-  { key: "goldPerMin", skill: "Economy", metric: "Gold / min", you: (a) => a.avgGoldPerMin, full: 620, digits: 0, better: "higher" },
-  { key: "damageShare", skill: "Aggression", metric: "Damage share %", you: (a) => a.avgDamageShare, full: 32, digits: 0, better: "higher" },
-  { key: "killParticipation", skill: "Teamplay", metric: "Kill participation %", you: (a) => a.avgKillParticipation, full: 65, digits: 0, better: "higher" },
-  { key: "deaths", skill: "Survivability", metric: "Deaths / game", you: (a) => a.avgDeaths, full: 9, digits: 1, better: "lower" },
-  { key: "visionPerMin", skill: "Vision", metric: "Vision / min", you: (a) => a.avgVisionPerMin, full: 1.2, digits: 2, better: "higher" },
+  { key: "kda", skill: "Fighting", metric: "KDA", you: (a) => a.avgKda, digits: 1, better: "higher" },
+  { key: "csPerMin", skill: "Farming", metric: "CS / min", you: (a) => a.avgCsPerMin, digits: 1, better: "higher", roles: LANER },
+  { key: "goldPerMin", skill: "Economy", metric: "Gold / min", you: (a) => a.avgGoldPerMin, digits: 0, better: "higher", roles: LANER },
+  // Not for supports: their damage share is set by champion class (tank vs mage), not by skill.
+  { key: "damageShare", skill: "Aggression", metric: "Damage share %", you: (a) => a.avgDamageShare, digits: 0, better: "higher", roles: LANER },
+  { key: "killParticipation", skill: "Teamplay", metric: "Kill participation %", you: (a) => a.avgKillParticipation, digits: 0, better: "higher" },
+  { key: "deaths", skill: "Survivability", metric: "Deaths / game", you: (a) => a.avgDeaths, digits: 1, better: "lower" },
+  { key: "visionPerMin", skill: "Vision", metric: "Vision / min", you: (a) => a.avgVisionPerMin, digits: 2, better: "higher" },
+  { key: "controlWards", skill: "Map control", metric: "Control wards / game", you: (a) => a.avgControlWards, digits: 1, better: "higher", roles: (r) => r === "UTILITY" },
 ];
 
-const scoreOf = (s, value) => {
-  if (value == null) return null;
-  const raw = s.better === "lower" ? 1 - value / s.full : value / s.full;
-  return Math.max(0, Math.min(100, Math.round(raw * 100)));
+const scoreOf = (s, value, bench) => {
+  if (value == null || bench == null || bench <= 0) return null;
+  const ratio = s.better === "lower" ? (value <= 0 ? 2 : bench / value) : value / bench;
+  return Math.max(0, Math.min(100, Math.round(ratio * PAR)));
 };
 
 function radarChart(container, rows) {
   const SIZE = 380, C = SIZE / 2, R = 132;
-  const svg = svgEl("svg", { viewBox: `0 0 ${SIZE} ${SIZE}`, role: "img" });
-  svg.setAttribute("aria-label", "Skill profile: you versus Challenger ADC mains");
+  // Side padding so the left- and right-hand axis labels aren't clipped.
+  const PAD = 56;
+  const svg = svgEl("svg", { viewBox: `${-PAD} 0 ${SIZE + PAD * 2} ${SIZE}`, role: "img" });
+  svg.setAttribute("aria-label", `Skill profile: you versus Challenger ${roleName(currentRole)} players`);
   const n = rows.length;
   const angle = (i) => (i / n) * Math.PI * 2 - Math.PI / 2;
   const pt = (i, pct) => [C + Math.cos(angle(i)) * R * pct, C + Math.sin(angle(i)) * R * pct];
@@ -736,26 +819,37 @@ function radarChart(container, rows) {
 
 let goalTimer = null;
 
-function renderGoal(benchmark) {
+function renderGoal() {
   const list = $("#goal-list");
-  const agg = window._agg;
-  if (!benchmark) {
-    list.innerHTML = `<p class="muted">No benchmark yet. Build one — it samples ~30 live Challenger games (~1 minute) and shows exactly where your numbers fall short of that level.</p>`;
+  const agg = roleAgg();
+  const benchmark = benchmarkData;
+  const role = roleName(currentRole);
+  const metrics = benchFor();
+  $("#goal-tag").textContent = `vs Challenger ${role}`;
+  $("#goal-build").textContent = benchmark ? "Resample" : "Build benchmark";
+  if (!metrics) {
+    $("#goal-radar").replaceChildren();
+    $("#goal-focus").innerHTML = "";
+    $("#goal-sub").textContent = "Your recent games vs. averages sampled from Challenger players in the same role.";
+    list.innerHTML = benchmark
+      ? `<p class="muted">The saved benchmark has no ${role} numbers — it predates per-role sampling. Hit Resample (about 4 minutes) to sample every role.</p>`
+      : `<p class="muted">No benchmark yet. Build one — it samples ~140 live Challenger games (about 4 minutes) and shows exactly where your numbers fall short of that level in each role.</p>`;
     return;
   }
   if (!agg) return;
+  const sample = benchmark.roles?.[currentRole]?.sampleGames ?? benchmark.sampleGames;
+  const age = Math.floor((Date.now() - benchmark.createdAt) / 86400000);
   $("#goal-sub").innerHTML =
-    `Your last ${agg.games} games vs. ${benchmark.sampleGames} games from ${benchmark.sampledMains ?? "sampled"} Challenger EUW ADC mains. ` +
+    `Your last ${agg.games} ${role} games vs. ${sample} ${role} games by Challenger ${benchmark.region ?? ""} players` +
+    `${age > 30 ? `, sampled ${age} days ago — worth a resample` : ""}. ` +
     `<span class="legend-dot you"></span>You <span class="legend-dot bench"></span>Challenger`;
-  $("#goal-build").textContent = "Resample";
 
-  const rows = SKILLS.map((s) => {
+  const rows = SKILLS.filter((s) => !s.roles || s.roles(currentRole)).map((s) => {
     const value = s.you(agg);
-    const benchValue = benchmark.metrics[s.key];
-    const score = scoreOf(s, value);
-    const bench = scoreOf(s, benchValue);
-    return { ...s, value, benchValue, score, bench, gap: score - bench };
-  }).filter((r) => r.score != null && r.bench != null);
+    const benchValue = metrics[s.key];
+    const score = scoreOf(s, value, benchValue);
+    return { ...s, value, benchValue, score, bench: PAR, gap: score - PAR };
+  }).filter((r) => r.score != null);
 
   radarChart($("#goal-radar"), rows);
 
@@ -763,7 +857,7 @@ function renderGoal(benchmark) {
   const focus = [...rows].sort((a, b) => a.gap - b.gap)[0];
   $("#goal-focus").innerHTML = focus
     ? `<div class="focus-card">
-        <div class="focus-card-label">Skill to focus <span class="muted">vs Challenger ADC</span></div>
+        <div class="focus-card-label">Skill to focus <span class="muted">vs Challenger ${role}</span></div>
         <div class="focus-card-skill">${focus.skill}</div>
         <div class="focus-card-scores">
           <b class="${focus.gap < 0 ? "neg-text" : "pos-text"}">${focus.score}</b>
@@ -811,8 +905,11 @@ async function loadGoal() {
     clearInterval(goalTimer);
     goalTimer = null;
     btn.disabled = false;
+    benchmarkData = benchmark;
+    // The tiles and the per-game chart quote the benchmark too.
+    renderOverview();
+    renderGoal();
     if (job.error) btn.textContent = "Failed — retry";
-    renderGoal(benchmark);
   } catch {}
 }
 
@@ -1172,10 +1269,11 @@ function renderFocus(focus) {
   clearBtn.classList.remove("hidden");
   genBtn.textContent = "Regenerate";
   const since = new Date(focus.createdAt).toLocaleDateString();
+  const scope = focus.role ? `${roleName(focus.role)} game` : "game";
   $("#focus-sub").textContent =
     focus.source === "coach-report"
-      ? `From your coaching report, set ${since} — every game since is scored automatically.`
-      : `Set ${since} — games played since then are scored against each goal.`;
+      ? `From your coaching report, set ${since} — every ${scope} since is scored automatically.`
+      : `Set ${since} — every ${scope} played since then is scored against each goal.`;
 
   list.innerHTML = focus.focuses
     .map((f) => {
@@ -1273,7 +1371,7 @@ $("#coach-btn").addEventListener("click", async () => {
   const out = $("#coach-output");
   btn.disabled = true;
   btn.textContent = "Thinking…";
-  out.innerHTML = "<p class='muted'>Analyzing your last 20 ranked games…</p>";
+  out.innerHTML = "<p class='muted'>Analyzing your last 30 ranked games…</p>";
   let buffer = "";
   let savedAt = null;
   let tracked = false;
@@ -1282,7 +1380,7 @@ $("#coach-btn").addEventListener("click", async () => {
     const res = await fetch("/api/coach", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ count: 20 }),
+      body: JSON.stringify({ count: 30 }),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
@@ -1455,7 +1553,7 @@ async function boot() {
     const [, summoner, matches] = await Promise.all([
       loadDdragonVersion(),
       fetch("/api/summoner").then((r) => r.json()),
-      fetch("/api/matches?count=20").then(async (r) => {
+      fetch("/api/matches?count=40").then(async (r) => {
         if (!r.ok) throw new Error((await r.json()).error || "Failed to load matches");
         return r.json();
       }),
@@ -1468,9 +1566,9 @@ async function boot() {
     $("#rank-badge").textContent = rankText;
 
     allGames = matches.games;
-    window._agg = matches.aggregates;
-    renderOverview(matches, rankText);
-    renderTrends(matches.games);
+    matchData = matches;
+    currentRole = matches.primaryRole;
+    renderRoleView();
     renderMatches(matches.games);
     loadFocusPanel();
     loadSavedCoachReport();

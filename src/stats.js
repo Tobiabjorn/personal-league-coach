@@ -3,20 +3,66 @@
 
 const round = (n, d = 1) => Math.round(n * 10 ** d) / 10 ** d;
 
-// Riot encrypts PUUIDs per API key, so games cached under a previous key hold
-// PUUIDs that no longer match. Fall back to the Riot ID, which is stable across
-// key changes — that keeps the whole match cache usable after a key swap.
+// Locates the player in match.info.participants.
+//
+// Look the PUUID up on the participant rows themselves — NOT by its position in
+// match.metadata.participants. The two arrays used to share an order, but from
+// patch 16.23 (November 2026) metadata.participants is ordered independently,
+// so a positional lookup silently picks a different player.
+//
+// Riot also encrypts PUUIDs per API key, so games cached under a previous key
+// hold PUUIDs that no longer match. Fall back to the Riot ID, which is stable
+// across key changes — that keeps the whole match cache usable after a key swap.
 export function findParticipantIndex(match, puuid, riotId) {
-  const byPuuid = match.metadata?.participants?.indexOf(puuid) ?? -1;
+  const participants = match.info?.participants ?? [];
+  const byPuuid = participants.findIndex((p) => p.puuid === puuid);
   if (byPuuid >= 0) return byPuuid;
   if (!riotId?.gameName) return -1;
   const name = riotId.gameName.toLowerCase();
   const tag = (riotId.tagLine ?? "").toLowerCase();
-  return (match.info?.participants ?? []).findIndex(
+  return participants.findIndex(
     (p) =>
       (p.riotIdGameName ?? "").toLowerCase() === name &&
       (!tag || (p.riotIdTagline ?? "").toLowerCase() === tag)
   );
+}
+
+// Timeline frames and events are keyed by participantId. It has always been
+// index + 1, but read it off the row so that never becomes an assumption.
+export function participantIdOf(match, index) {
+  return match.info?.participants?.[index]?.participantId ?? index + 1;
+}
+
+// Remakes (and anything else that ended before the 5-minute mark) carry no
+// signal and drag every average toward zero.
+export function isRemake(match) {
+  return (match.info?.gameDuration ?? 0) < 300;
+}
+
+export const ROLE_LABELS = {
+  TOP: "top",
+  JUNGLE: "jungle",
+  MIDDLE: "mid",
+  BOTTOM: "ADC",
+  UTILITY: "support",
+};
+
+// How the given games split across roles, most-played first.
+export function roleBreakdown(games) {
+  const counts = {};
+  for (const g of games) {
+    if (!g.role || g.role === "UNKNOWN") continue;
+    const row = (counts[g.role] ??= { role: g.role, label: ROLE_LABELS[g.role] ?? g.role, games: 0, wins: 0 });
+    row.games += 1;
+    if (g.win) row.wins += 1;
+  }
+  return Object.values(counts)
+    .map((r) => ({ ...r, winrate: round((r.wins / r.games) * 100, 0) }))
+    .sort((a, b) => b.games - a.games);
+}
+
+export function primaryRole(games) {
+  return roleBreakdown(games)[0]?.role ?? null;
 }
 
 // Measurable per-game metrics a focus goal can target. `better` states which
@@ -50,6 +96,8 @@ export const METRICS = {
   csDiffAt14: { label: "CS diff @14", unit: "", better: "higher", extract: (g) => g.csDiffAt14 },
   goldDiffAt14: { label: "Gold diff @14", unit: "", better: "higher", extract: (g) => g.goldDiffAt14 },
   controlWards: { label: "Control wards bought", unit: "", better: "higher", extract: (g) => g.controlWards },
+  wardsPlaced: { label: "Wards placed", unit: "", better: "higher", extract: (g) => g.wardsPlaced },
+  wardsKilled: { label: "Wards cleared", unit: "", better: "higher", extract: (g) => g.wardsKilled },
   kda: { label: "KDA", unit: "", better: "higher", extract: (g) => g.kda },
 };
 
@@ -91,7 +139,7 @@ export function summarizeMatch(match, timeline, puuid, riotId) {
   const idx = findParticipantIndex(match, puuid, riotId);
   const me = info.participants[idx];
   if (!me) return null;
-  const participantId = idx + 1;
+  const participantId = participantIdOf(match, idx);
 
   const minutes = info.gameDuration / 60;
   const team = info.participants.filter((p) => p.teamId === me.teamId);
@@ -106,7 +154,7 @@ export function summarizeMatch(match, timeline, puuid, riotId) {
   const tl = timelineFacts(timeline, participantId);
   let laneDiff = {};
   if (opponent && timeline) {
-    const opTl = timelineFacts(timeline, match.metadata.participants.indexOf(opponent.puuid) + 1);
+    const opTl = timelineFacts(timeline, participantIdOf(match, info.participants.indexOf(opponent)));
     laneDiff = {
       csDiffAt10: tl.csAt10 != null && opTl.csAt10 != null ? tl.csAt10 - opTl.csAt10 : null,
       csDiffAt14: tl.csAt14 != null && opTl.csAt14 != null ? tl.csAt14 - opTl.csAt14 : null,
@@ -153,6 +201,7 @@ export function summarizeMatch(match, timeline, puuid, riotId) {
     visionScore: me.visionScore,
     visionPerMin: round(me.visionScore / minutes, 2),
     wardsPlaced: me.wardsPlaced,
+    wardsKilled: me.wardsKilled ?? null,
     controlWards: me.visionWardsBoughtInGame,
     opponentChampion: opponent?.championName ?? null,
     ...tl,
@@ -205,7 +254,12 @@ export function banPriorities(games, minGames = 2) {
 export function aggregate(games) {
   if (!games.length) return null;
   const wins = games.filter((g) => g.win).length;
-  const avg = (fn) => round(games.reduce((s, g) => s + (fn(g) ?? 0), 0) / games.length, 2);
+  // Games missing a value (no timeline, no team kills) are left out of that
+  // average rather than counted as zero.
+  const avg = (fn) => {
+    const values = games.map(fn).filter((v) => v != null);
+    return values.length ? round(values.reduce((s, v) => s + v, 0) / values.length, 2) : null;
+  };
 
   const byChampion = {};
   for (const g of games) {
@@ -214,6 +268,7 @@ export function aggregate(games) {
   const champions = Object.entries(byChampion)
     .map(([champion, list]) => ({
       champion,
+      role: primaryRole(list),
       games: list.length,
       winrate: round((list.filter((g) => g.win).length / list.length) * 100, 0),
       kda: round(list.reduce((s, g) => s + g.kda, 0) / list.length, 2),
@@ -249,11 +304,24 @@ export function aggregate(games) {
     avgGoldPerMin: avg((g) => g.goldPerMin),
     avgKillParticipation: avg((g) => g.killParticipation),
     avgVisionPerMin: avg((g) => g.visionPerMin),
+    avgControlWards: avg((g) => g.controlWards),
     avgDamageShare: avg((g) => g.damageShare),
     avgCsDiffAt14: avg((g) => g.csDiffAt14),
     avgGoldDiffAt14: avg((g) => g.goldDiffAt14),
     deathBuckets,
     champions,
+    roles: roleBreakdown(games),
+    primaryRole: primaryRole(games),
     recentForm: games.slice(0, 10).map((g) => (g.win ? "W" : "L")),
   };
+}
+
+// One aggregate per role played, keyed by role. Averages only mean something
+// within a role — a support's 1 CS/min and an ADC's 8 don't average to anything.
+export function aggregateByRole(games) {
+  const out = {};
+  for (const { role } of roleBreakdown(games)) {
+    out[role] = aggregate(games.filter((g) => g.role === role));
+  }
+  return out;
 }

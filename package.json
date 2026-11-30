@@ -1,6 +1,6 @@
 {
   "name": "lol-coach",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Personal League of Legends coach — pulls your match history from the Riot API, computes performance stats, and generates coaching advice with Claude.",
   "type": "module",
   "main": "electron/main.cjs",

@@ -52,7 +52,7 @@ async function riotFetch(url, attempt = 0) {
     if (!res.ok) {
       const hint =
         res.status === 401 || res.status === 403
-          ? "Riot API key is missing, invalid, or expired (dev keys last 24h). Get a fresh one at developer.riotgames.com and update .env."
+          ? "Riot rejected the API key — it is missing, invalid, or expired (development keys last 24h). Get a fresh one at developer.riotgames.com and update .env."
           : `Riot API returned ${res.status} for ${url.replace(cfg.key() ?? "", "")}`;
       throw new RiotError(res.status, hint);
     }
@@ -147,12 +147,6 @@ export async function getTimeline(matchId) {
   );
   await writeCache(`timelines/${matchId}.json`, timeline);
   return timeline;
-}
-
-export async function getTopMastery(puuid, count = 3) {
-  return riotFetch(
-    platformUrl(`/lol/champion-mastery/v4/champion-masteries/by-puuid/${puuid}/top?count=${count}`)
-  );
 }
 
 export async function getChallengerLeague() {

@@ -50,17 +50,45 @@ export async function allReports() {
 const CHAT_FILE = path.join(path.dirname(FILE), "chat.json");
 const MAX_TURNS = 60; // keeps the file (and the replayed context) bounded
 
+// A stored transcript is replayed under a system prompt that changes every
+// turn and gets trimmed from the front, and a thinking block is only valid in
+// the exact conversation that produced it. The model needs those blocks while
+// it is mid tool-loop, not afterwards, so finished turns are stored without
+// them.
+function withoutThinking(message) {
+  if (!Array.isArray(message.content)) return message;
+  return {
+    ...message,
+    content: message.content.filter((b) => b.type !== "thinking" && b.type !== "redacted_thinking"),
+  };
+}
+
+// Trims to roughly the last MAX_TURNS messages, but only ever cuts at a message
+// the player typed. Cutting anywhere else can leave a tool result whose tool
+// call was dropped, which the API rejects — and the chat would stay broken.
+export function trimChat(messages) {
+  if (messages.length <= MAX_TURNS) return messages;
+  for (let i = messages.length - MAX_TURNS; i < messages.length; i++) {
+    if (messages[i].role === "user" && typeof messages[i].content === "string") return messages.slice(i);
+  }
+  return messages;
+}
+
+// Stripped on load as well: transcripts saved by older versions still hold them.
 export async function loadChat() {
   try {
-    return JSON.parse(await fs.readFile(CHAT_FILE, "utf8"));
+    return JSON.parse(await fs.readFile(CHAT_FILE, "utf8")).map(withoutThinking);
   } catch {
     return [];
   }
 }
 
 export async function saveChat(messages) {
+  const durable = trimChat(messages.map(withoutThinking)).filter(
+    (m) => !Array.isArray(m.content) || m.content.length
+  );
   await fs.mkdir(path.dirname(CHAT_FILE), { recursive: true });
-  await fs.writeFile(CHAT_FILE, JSON.stringify(messages.slice(-MAX_TURNS), null, 2));
+  await fs.writeFile(CHAT_FILE, JSON.stringify(durable, null, 2));
 }
 
 export async function clearChat() {

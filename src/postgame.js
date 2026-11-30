@@ -1,7 +1,7 @@
 // Builds a rich single-game report: the lane curve minute by minute, every
 // death with position and killer, kills, and objective timings. This is the
 // payload the post-game coach reasons over.
-import { summarizeMatch, findParticipantIndex } from "./stats.js";
+import { summarizeMatch, findParticipantIndex, participantIdOf } from "./stats.js";
 import { normalizePoint, zoneOf } from "./heatmap.js";
 
 const round = (n, d = 1) => Math.round(n * 10 ** d) / 10 ** d;
@@ -13,17 +13,17 @@ export function buildGameReport(match, timeline, puuid, riotId) {
   const info = match.info;
   const idx = findParticipantIndex(match, puuid, riotId);
   const me = info.participants[idx];
-  const participantId = idx + 1;
+  const participantId = participantIdOf(match, idx);
   const teamId = me.teamId;
 
   // participantId -> champion name, for naming killers and victims
   const nameOf = {};
-  info.participants.forEach((p, i) => (nameOf[i + 1] = p.championName));
+  info.participants.forEach((p, i) => (nameOf[participantIdOf(match, i)] = p.championName));
 
   const opponent = info.participants.find(
     (p) => p.teamId !== teamId && p.teamPosition === me.teamPosition && me.teamPosition
   );
-  const oppId = opponent ? info.participants.indexOf(opponent) + 1 : null;
+  const oppId = opponent ? participantIdOf(match, info.participants.indexOf(opponent)) : null;
 
   const frames = timeline?.info?.frames ?? [];
 
@@ -92,7 +92,7 @@ export function buildGameReport(match, timeline, puuid, riotId) {
       kda: `${p.kills}/${p.deaths}/${p.assists}`,
       cs: p.totalMinionsKilled + p.neutralMinionsKilled,
       damage: p.totalDamageDealtToChampions,
-      isYou: p.puuid === me.puuid,
+      isYou: p === me,
     }));
 
   return {

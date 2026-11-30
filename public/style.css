@@ -487,3 +487,10 @@ td.neg { color: var(--neg); }
 .setup-list li { margin: 7px 0; color: var(--ink-2); }
 #setup code { background: var(--card-2); border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; }
 a { color: var(--cyan); }
+
+/* role switch + role tags */
+.seg-count { opacity: 0.6; font-weight: 500; margin-left: 3px; }
+.role-tag {
+  font-size: 10.5px; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase;
+  color: var(--muted); margin-left: 4px;
+}

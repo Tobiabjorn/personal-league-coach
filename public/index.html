@@ -75,15 +75,16 @@
       <header class="page-head">
         <div>
           <h1>Overview</h1>
-          <p class="page-sub">Your ranked performance, benchmarked against Challenger ADC mains.</p>
+          <p class="page-sub">Your ranked performance in one role at a time, benchmarked against Challenger players in that role.</p>
         </div>
+        <div class="seg" id="role-switch" aria-label="Role"></div>
       </header>
 
       <div id="stat-tiles" class="tiles"></div>
 
       <div class="panel" id="trends-panel">
         <div class="panel-head">
-          <h2 class="panel-title">Progression <span class="tag">last 10 vs previous 10</span></h2>
+          <h2 class="panel-title">Progression <span class="tag" id="trends-tag">recent vs previous</span></h2>
         </div>
         <div id="trends" class="trends"></div>
       </div>
@@ -105,8 +106,8 @@
       <div class="panel" id="goal-panel">
         <div class="panel-head">
           <div>
-            <h2 class="panel-title">Skill profile <span class="tag">vs Challenger ADC</span></h2>
-            <p class="panel-sub" id="goal-sub">Your last games vs. averages sampled from Challenger EUW bot laners.</p>
+            <h2 class="panel-title">Skill profile <span class="tag" id="goal-tag">vs Challenger</span></h2>
+            <p class="panel-sub" id="goal-sub">Your recent games vs. averages sampled from Challenger players in the same role.</p>
           </div>
           <button id="goal-build" class="btn ghost">Build benchmark</button>
         </div>
@@ -121,7 +122,7 @@
 
       <div class="grid-2">
         <figure class="panel">
-          <div class="panel-head"><h2 class="panel-title">CS per minute <span class="tag">newest first · benchmark 7.5</span></h2></div>
+          <div class="panel-head"><h2 class="panel-title" id="chart-main-title">CS per minute <span class="tag">newest first</span></h2></div>
           <div id="chart-cs"></div>
         </figure>
         <figure class="panel">
@@ -250,7 +251,7 @@
       <header class="page-head">
         <div>
           <h1>AI Coach</h1>
-          <p class="page-sub">Claude reads your last 20 ranked games and tells you what to fix.</p>
+          <p class="page-sub">Claude reads your last 30 ranked games and tells you what to fix in the role you actually play.</p>
         </div>
         <button id="coach-btn" class="btn primary">Coach me</button>
       </header>
@@ -270,11 +271,11 @@
         <div id="chat-log" class="chat-log"></div>
 
         <div id="chat-suggestions" class="chat-suggestions">
-          <button class="chip">How do I do against Draven?</button>
+          <button class="chip">Which matchups am I losing most?</button>
           <button class="chip">What went wrong in my last game?</button>
           <button class="chip">Where am I dying most after 20 minutes?</button>
-          <button class="chip">Is my CS actually improving?</button>
-          <button class="chip">Should I keep playing Kai'Sa or swap to Jinx?</button>
+          <button class="chip">Am I dying less than I was a month ago?</button>
+          <button class="chip">Which champions should I drop from my pool?</button>
         </div>
 
         <form id="chat-form" class="chat-form">

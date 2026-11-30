@@ -10,7 +10,10 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as riot from "./src/riot.js";
-import { summarizeMatch, aggregate, laneMatchups, banPriorities } from "./src/stats.js";
+import {
+  summarizeMatch, aggregate, aggregateByRole, primaryRole, isRemake, laneMatchups, banPriorities,
+} from "./src/stats.js";
+import { buildProfile, rankFromEntry } from "./src/profile.js";
 import { getChampSelect } from "./src/lcu.js";
 import {
   hasAnthropicKey, streamCoaching, streamPickAdvice, streamPostGame, streamChat,
@@ -23,7 +26,7 @@ import {
   saveReport, latestReport, reportForMatch, loadChat, saveChat, clearChat,
 } from "./src/reports.js";
 import { TOOL_DEFS, makeToolRunner } from "./src/chat-tools.js";
-import { loadBenchmark, buildBenchmark, benchmarkJob } from "./src/benchmark.js";
+import { loadBenchmark, buildBenchmark, benchmarkJob, benchmarkMetrics } from "./src/benchmark.js";
 import { positionalEvents } from "./src/heatmap.js";
 
 const app = express();
@@ -40,6 +43,7 @@ async function loadGames(count, queue = 420) {
   const games = [];
   for (const id of ids) {
     const match = await riot.getMatch(id);
+    if (isRemake(match)) continue;
     let timeline = null;
     try {
       timeline = await riot.getTimeline(id);
@@ -50,6 +54,25 @@ async function loadGames(count, queue = 420) {
     if (summary) games.push(summary);
   }
   return { account, games };
+}
+
+async function readRankHistory() {
+  try {
+    return JSON.parse(await fs.readFile(RANK_FILE, "utf8"));
+  } catch {
+    return [];
+  }
+}
+
+// Who the coach is talking to: rank, rank trajectory and current main role.
+// Pass a live League-v4 entry when one is at hand; otherwise the newest rank
+// snapshot stands in, which saves a rate-limited request.
+async function playerProfile(games, soloEntry = null) {
+  return buildProfile({
+    rank: rankFromEntry(soloEntry),
+    rankHistory: await readRankHistory(),
+    games,
+  });
 }
 
 function sendError(res, err) {
@@ -113,11 +136,7 @@ app.get("/api/summoner", async (req, res) => {
 });
 
 app.get("/api/rank-history", async (req, res) => {
-  try {
-    res.json({ history: JSON.parse(await fs.readFile(RANK_FILE, "utf8")) });
-  } catch {
-    res.json({ history: [] });
-  }
+  res.json({ history: await readRankHistory() });
 });
 
 // Fetches (or serves from cache) the last N ranked games with derived stats.
@@ -125,7 +144,7 @@ app.get("/api/rank-history", async (req, res) => {
 // ~1 minute for 20 games; after that everything but new games is instant.
 app.get("/api/matches", async (req, res) => {
   try {
-    const count = Math.min(Number(req.query.count) || 20, 40);
+    const count = Math.min(Number(req.query.count) || 20, 60);
     const queue = Number(req.query.queue) || 420;
     const { games } = await loadGames(count, queue);
 
@@ -133,6 +152,10 @@ app.get("/api/matches", async (req, res) => {
       queue: QUEUE_NAMES[queue] ?? `Queue ${queue}`,
       games,
       aggregates: aggregate(games),
+      // Averages only mean something within a role, so the dashboard shows
+      // one role at a time and defaults to the most-played one.
+      aggregatesByRole: aggregateByRole(games),
+      primaryRole: primaryRole(games),
     });
   } catch (err) {
     sendError(res, err);
@@ -184,15 +207,10 @@ app.post("/api/coach", async (req, res) => {
     const entries = await riot.getLeagueEntries(account.puuid);
 
     const solo = entries.find((e) => e.queueType === "RANKED_SOLO_5x5");
-    const rank = solo
-      ? {
-          tier: solo.tier,
-          division: solo.rank,
-          lp: solo.leaguePoints,
-          wins: solo.wins,
-          losses: solo.losses,
-        }
-      : null;
+    const rank = rankFromEntry(solo);
+    const profile = await playerProfile(games, solo);
+    const benchmark = await loadBenchmark();
+    const byRole = aggregateByRole(games);
 
     res.setHeader("Content-Type", "text/event-stream");
     res.setHeader("Cache-Control", "no-cache");
@@ -200,7 +218,15 @@ app.post("/api/coach", async (req, res) => {
 
     let full = "";
     const final = await streamCoaching(
-      { rank, aggregates: aggregate(games), games, benchmark: await loadBenchmark() },
+      {
+        profile,
+        aggregates: aggregate(games),
+        aggregatesByRole: byRole,
+        games,
+        benchmark: Object.fromEntries(
+          Object.keys(byRole).map((role) => [role, benchmarkMetrics(benchmark, role)])
+        ),
+      },
       (delta) => {
         full += delta;
         res.write(`data: ${JSON.stringify({ text: delta })}\n\n`);
@@ -246,7 +272,7 @@ async function loadCachedGames() {
   for (const id of ids) {
     const match = await riot.getCachedMatch(id);
     if (!match || match.info?.queueId !== 420) continue;
-    if ((match.info?.gameDuration ?? 0) < 300) continue; // skip remakes
+    if (isRemake(match)) continue;
     const timeline = await riot.getCachedTimeline(id);
     const summary = summarizeMatch(match, timeline, account.puuid, riot.riotId());
     if (summary) games.push(summary);
@@ -324,16 +350,18 @@ app.post("/api/champselect/advice", async (req, res) => {
     return res.status(400).json({ error: "ANTHROPIC_API_KEY is not set in .env" });
   }
   try {
-    const { games } = await loadGames(30);
+    const { games } = await loadGames(40);
+    const profile = await playerProfile(games);
     res.setHeader("Content-Type", "text/event-stream");
     res.setHeader("Cache-Control", "no-cache");
     res.flushHeaders();
     const final = await streamPickAdvice(
       {
+        profile,
         draft: req.body?.draft ?? {},
         matchups: laneMatchups(games),
         banSuggestions: banPriorities(games),
-        aggregates: aggregate(games),
+        championPool: aggregate(games)?.champions,
       },
       (delta) => res.write(`data: ${JSON.stringify({ text: delta })}\n\n`)
     );
@@ -387,25 +415,33 @@ app.post("/api/chat", async (req, res) => {
     const history = await loadChat();
     history.push({ role: "user", content: userMessage });
 
-    const { games } = await loadGames(20);
+    const { games } = await loadGames(30);
     const entries = await riot.getLeagueEntries(account.puuid);
     const solo = entries.find((e) => e.queueType === "RANKED_SOLO_5x5");
+    const profile = await playerProfile(games, solo);
     const agg = aggregate(games);
     const focusDoc = await loadFocus();
+    const headline = (a) => ({
+      games: a.games,
+      winrate: a.winrate,
+      csPerMin: a.avgCsPerMin,
+      kda: a.avgKda,
+      killParticipation: a.avgKillParticipation,
+      damageShare: a.avgDamageShare,
+      visionPerMin: a.avgVisionPerMin,
+      controlWards: a.avgControlWards,
+      deaths: a.avgDeaths,
+    });
     const contextSummary = JSON.stringify(
       {
-        rank: solo ? `${solo.tier} ${solo.rank} ${solo.leaguePoints} LP (${solo.wins}W ${solo.losses}L)` : "Unranked",
-        last20: agg && {
-          winrate: agg.winrate,
-          csPerMin: agg.avgCsPerMin,
-          kda: agg.avgKda,
-          killParticipation: agg.avgKillParticipation,
-          damageShare: agg.avgDamageShare,
-          visionPerMin: agg.avgVisionPerMin,
-          deaths: agg.avgDeaths,
-        },
-        championPool: agg?.champions?.slice(0, 6),
+        recentGames: games.length,
+        recentWinrate: agg?.winrate,
+        byRole: Object.fromEntries(
+          Object.entries(aggregateByRole(games)).map(([role, a]) => [role, headline(a)])
+        ),
+        championPool: agg?.champions?.slice(0, 8),
         activeGoals: focusDoc?.focuses?.map((f) => `${f.label} (${f.metric} ${f.direction} ${f.target})`),
+        activeGoalsApplyToRole: focusDoc?.role ?? "any",
       },
       null,
       1
@@ -426,7 +462,7 @@ app.post("/api/chat", async (req, res) => {
     res.flushHeaders();
 
     const { messages, refused } = await streamChat(
-      { history, contextSummary, tools: TOOL_DEFS, runTool },
+      { history, contextSummary, profile, tools: TOOL_DEFS, runTool },
       (delta) => res.write(`data: ${JSON.stringify({ text: delta })}\n\n`),
       (name) => res.write(`data: ${JSON.stringify({ tool: name })}\n\n`)
     );
@@ -479,8 +515,11 @@ app.post("/api/postgame", async (req, res) => {
     const report = buildGameReport(match, timeline, account.puuid, riot.riotId());
     if (!report) return res.status(404).json({ error: "Couldn't build a report for that match." });
 
-    const { games } = await loadGames(20);
+    // Compare the game to recent games in the same role, never to a mix.
+    const { games } = await loadGames(40);
+    const roleGames = games.filter((g) => g.role === report.role && g.matchId !== matchId);
     const focusDoc = await loadFocus();
+    const profile = await playerProfile(games);
 
     res.setHeader("Content-Type", "text/event-stream");
     res.setHeader("Cache-Control", "no-cache");
@@ -490,9 +529,10 @@ app.post("/api/postgame", async (req, res) => {
     let full = "";
     const final = await streamPostGame(
       {
+        profile,
         report,
-        aggregates: aggregate(games),
-        benchmark: await loadBenchmark(),
+        roleAverages: aggregate(roleGames),
+        benchmark: benchmarkMetrics(await loadBenchmark(), report.role),
         focus: focusDoc,
       },
       (delta) => {
@@ -533,7 +573,7 @@ app.get("/api/heatmap", async (req, res) => {
     for (const id of ids) {
       const match = await riot.getCachedMatch(id);
       if (!match || match.info?.queueId !== 420) continue;
-      if ((match.info?.gameDuration ?? 0) < 300) continue;
+      if (isRemake(match)) continue;
       const timeline = await riot.getCachedTimeline(id);
       if (!timeline) continue;
       games += 1;
@@ -545,7 +585,7 @@ app.get("/api/heatmap", async (req, res) => {
   }
 });
 
-// Challenger ADC benchmark — sampled from live Challenger games on demand.
+// Challenger benchmark per role — sampled from live Challenger games on demand.
 app.get("/api/benchmark", async (req, res) => {
   res.json({ benchmark: await loadBenchmark(), job: benchmarkJob() });
 });
@@ -560,7 +600,7 @@ app.get("/api/focus", async (req, res) => {
   try {
     const doc = await loadFocus();
     if (!doc) return res.json({ focus: null });
-    const { games } = await loadGames(30);
+    const { games } = await loadGames(40);
     res.json({ focus: computeProgress(doc, games) });
   } catch (err) {
     sendError(res, err);
@@ -572,11 +612,16 @@ app.post("/api/focus/generate", async (req, res) => {
     return res.status(400).json({ error: "ANTHROPIC_API_KEY is not set in .env" });
   }
   try {
-    const { account, games } = await loadGames(20);
+    const { account, games } = await loadGames(40);
     const entries = await riot.getLeagueEntries(account.puuid);
     const solo = entries.find((e) => e.queueType === "RANKED_SOLO_5x5");
-    const rank = solo ? { tier: solo.tier, division: solo.rank, lp: solo.leaguePoints } : null;
-    const doc = await generateFocus({ rank, aggregates: aggregate(games), games });
+    const role = primaryRole(games);
+    const doc = await generateFocus({
+      profile: await playerProfile(games, solo),
+      roleAggregates: aggregateByRole(games)[role] ?? null,
+      benchmark: benchmarkMetrics(await loadBenchmark(), role),
+      games,
+    });
     res.json({ focus: computeProgress(doc, games) });
   } catch (err) {
     sendError(res, err);

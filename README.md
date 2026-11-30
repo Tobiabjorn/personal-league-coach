@@ -1,8 +1,10 @@
 # LoL Coach
 
 Personal League of Legends coaching dashboard for **Våd langefinger #EUW**. Pulls ranked match
-history from the Riot API, computes the stats that matter (CS/min, kill participation, vision,
-death timing, lane diffs), and uses Claude to generate concrete coaching advice.
+history from the Riot API, computes the stats that matter for the role you're playing (CS/min,
+kill participation, vision, death timing, lane diffs), and uses Claude to generate concrete
+coaching advice. Nothing about you is hard-coded: rank, rank trajectory and main role are read
+from live data, so the coaching follows you as you climb or swap role.
 
 ## Setup
 
@@ -34,21 +36,32 @@ desktop window without creating shortcuts.
 
 ## What it shows
 
-- **Overview** — winrate, streak, CS/min vs. benchmark, KP%, vision/min, death-timing histogram,
-  champion pool table.
+- **Overview** — one role at a time (a switch appears when you've played more than one; it
+  defaults to your most-played). Winrate, streak, KP%, vision/min, death-timing histogram, and
+  the stat that defines the role — CS/min for laners, control wards for supports — each next to
+  the Challenger average for that role. The skill radar scores you against a benchmark sampled
+  from live Challenger games, per role.
 - **Matches** — per-game breakdown incl. lane CS diff at 14 min (from match timelines).
 - **Coach Focus** — Claude sets 2–3 measurable goals (e.g. "≤1 death before min 12") with a
-  baseline; every game you play afterward is scored against them so improvement is visible.
+  baseline; every game you play afterward in that role is scored against them so improvement is
+  visible. Off-role games don't count against a goal.
 - **Progression** — last-10 vs previous-10 trend chips, plus an LP-over-time chart built from
   rank snapshots taken whenever the dashboard is opened (Riot offers no rank history API).
 - **Live** — during loading screen: everyone's champion and solo-queue rank (Spectator-v5),
   plus your historical record against each enemy pick.
-- **AI Coach** — Claude (Opus 5) reads your last 20 ranked games and streams back a focused
-  coaching report: biggest issue, findings grounded in your numbers, drills for the week, and
-  champion pool advice.
+- **AI Coach** — Claude (Opus 5.5) reads your last 30 ranked games and streams back a focused
+  coaching report for your main role: biggest issue, findings grounded in your numbers, drills
+  for the week, and champion pool advice. Below it, a chat that can look up your games,
+  matchups, death positions and goals.
 
 ## Notes
 
 - Finished matches are cached in `data/` forever, so only new games cost API requests. A cold
   first load fetches ~40 rate-limited requests and takes about a minute; after that it's instant.
 - Riot dev keys are limited to 100 requests / 2 min — the client throttles itself under that.
+- After a long break, hit **Backfill** on the Champions tab to pull the games you played in
+  between (matchups, bans and the heatmap read the whole cache), and **Resample** on the skill
+  profile — the Challenger benchmark is a snapshot of one patch.
+- The player is identified by the PUUID on each participant row, falling back to the Riot ID.
+  Don't use the position in `metadata.participants`: from patch 16.23 it no longer matches
+  the order of `info.participants`.

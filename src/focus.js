@@ -3,8 +3,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import Anthropic from "@anthropic-ai/sdk";
-import { METRICS, metricAverage } from "./stats.js";
+import { claude, request } from "./claude.js";
+import { METRICS, metricAverage, primaryRole, ROLE_LABELS } from "./stats.js";
 
 const FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "data", "focus.json");
 
@@ -43,16 +43,24 @@ const FOCUS_SCHEMA = {
   additionalProperties: false,
 };
 
+// Goals are set for one role — the player's main one at the time — and only
+// games in that role count toward them. A "CS/min ≥ 8" goal shouldn't fail
+// every time they get autofilled support.
+const inRole = (games, role) => (role ? games.filter((g) => g.role === role) : games);
+
 // Persists goals that were produced elsewhere (e.g. extracted from a coaching
 // report), attaching a baseline so progress is measured from today forward.
 export async function persistFocus(focuses, games, source = "focus") {
+  const role = primaryRole(games);
+  const roleGames = inRole(games, role);
   const doc = {
     createdAt: Date.now(),
     source,
+    role,
     focuses: focuses.slice(0, 3).map((f, i) => ({
       id: `${Date.now()}-${i}`,
       ...f,
-      baseline: metricAverage(f.metric, games),
+      baseline: metricAverage(f.metric, roleGames),
     })),
   };
   await fs.mkdir(path.dirname(FILE), { recursive: true });
@@ -64,13 +72,11 @@ export async function persistFocus(focuses, games, source = "focus") {
 // measurable goals the Focus panel tracks — so advice like "zero deaths before
 // minute 8" is scored automatically instead of by hand.
 export async function extractFocusFromReport(reportText, games) {
-  const client = new Anthropic();
-  const response = await client.beta.messages.create({
-    model: "claude-opus-5",
-    max_tokens: 3000,
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default",
-    output_config: { format: { type: "json_schema", schema: FOCUS_SCHEMA } },
+  const role = primaryRole(games);
+  const roleGames = inRole(games, role);
+  const response = await claude().beta.messages.create(request("low", {
+    max_tokens: 8000,
+    format: { type: "json_schema", schema: FOCUS_SCHEMA },
     system: `You convert a League of Legends coaching report's action items into measurable per-game
 goals that can be scored automatically from match data.
 
@@ -82,17 +88,19 @@ Rules:
 - Only use metrics from the schema enum. Drop advice that can't be measured (positioning, warding
   habits, when to reset) rather than forcing it onto a loosely related metric.
 - "Zero deaths before minute 8" maps to deathsBefore8 with target 0, direction at_most.
+- The goals are scored only on games in the player's main role (${ROLE_LABELS[role] ?? "unknown"}), so pick the
+  action items the report gives for that role.
 - Keep the label short and imperative, matching the report's own wording where possible.
 - The rationale should quote the report's reasoning in one sentence.`,
     messages: [
       {
         role: "user",
-        content: `Coaching report:\n\n${reportText}\n\nMy recent per-game averages: ${JSON.stringify(
-          Object.fromEntries(Object.keys(METRICS).map((m) => [m, metricAverage(m, games)]))
+        content: `Coaching report:\n\n${reportText}\n\nMy recent per-game averages as ${ROLE_LABELS[role] ?? "all roles"}: ${JSON.stringify(
+          Object.fromEntries(Object.keys(METRICS).map((m) => [m, metricAverage(m, roleGames)]))
         )}`,
       },
     ],
-  });
+  }));
 
   if (response.stop_reason === "refusal") return null;
   const text = response.content.find((b) => b.type === "text")?.text ?? "{}";
@@ -101,31 +109,40 @@ Rules:
   return persistFocus(focuses, games, "coach-report");
 }
 
-export async function generateFocus({ rank, aggregates, games }) {
-  const client = new Anthropic();
+/**
+ * `roleAggregates` are the player's averages in their main role and
+ * `benchmark` the Challenger averages for that role (or null).
+ */
+export async function generateFocus({ profile, roleAggregates, benchmark, games }) {
+  const role = primaryRole(games);
+  const roleLabel = ROLE_LABELS[role] ?? "player";
 
-  const response = await client.beta.messages.create({
-    model: "claude-opus-5",
-    max_tokens: 4000,
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default",
-    output_config: { format: { type: "json_schema", schema: FOCUS_SCHEMA } },
-    system: `You are a challenger-level League of Legends coach setting measurable focus goals for an
-Emerald ADC's next ~10 ranked games. Pick EXACTLY the 2 or 3 goals with the highest winrate impact
-based on their stats. Rules:
+  const response = await claude().beta.messages.create(request("medium", {
+    max_tokens: 8000,
+    format: { type: "json_schema", schema: FOCUS_SCHEMA },
+    system: `You are a challenger-level League of Legends coach setting measurable focus goals for a
+${roleLabel} player's next ~10 ranked games in that role. Pick EXACTLY the 2 or 3 goals with the highest
+winrate impact based on their stats. Rules:
 - Each goal targets one metric from the schema's enum; the target must be realistic — a step from
   their current average toward the benchmark, not the benchmark itself if they're far below it.
+- Only pick metrics that matter for a ${roleLabel}. A support is never judged on CS, gold or lane CS diffs;
+  judge them on deaths and death timing, kill participation, vision and control wards.
 - Prefer goals that attack root causes (e.g. early deaths, vision before mid-game deaths) over
   symptoms.
 - Direction: "at_least" for metrics where higher is better, "at_most" where lower is better.
-- Rationale must cite their actual numbers.`,
+- Rationale must cite their actual numbers.
+
+Who you are coaching:
+${profile?.text ?? "unknown"}`,
     messages: [
       {
         role: "user",
-        content: `My rank: ${JSON.stringify(rank)}\nAggregates over last ${games.length} ranked games:\n${JSON.stringify(aggregates)}`,
+        content:
+          `My averages as ${roleLabel} over my last ${roleAggregates?.games ?? 0} ranked games in that role:\n` +
+          `${JSON.stringify(roleAggregates)}\n\nChallenger ${roleLabel} benchmark: ${JSON.stringify(benchmark)}`,
       },
     ],
-  });
+  }));
 
   if (response.stop_reason === "refusal") {
     throw new Error("The model declined to generate focus goals.");
@@ -142,9 +159,11 @@ export function computeProgress(doc, games) {
   return {
     createdAt: doc.createdAt,
     source: doc.source ?? "focus-panel",
+    role: doc.role ?? null,
+    roleLabel: ROLE_LABELS[doc.role] ?? null,
     focuses: doc.focuses.map((f) => {
       const meta = METRICS[f.metric] ?? {};
-      const since = games
+      const since = inRole(games, doc.role)
         .filter((g) => g.endedAt > doc.createdAt)
         .map((g) => {
           const value = meta.extract?.(g);

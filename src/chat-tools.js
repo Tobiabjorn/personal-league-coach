@@ -1,20 +1,24 @@
 // Tools the chat coach can call to look up the player's own data. Definitions
 // and handlers live together so they can't drift apart.
-import { laneMatchups, banPriorities, aggregate, METRICS, metricAverage } from "./stats.js";
+import { laneMatchups, banPriorities, aggregateByRole, primaryRole, METRICS, metricAverage } from "./stats.js";
+import { benchmarkMetrics } from "./benchmark.js";
 import { positionalEvents } from "./heatmap.js";
 import { buildGameReport } from "./postgame.js";
+
+const ROLES = ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"];
 
 export const TOOL_DEFS = [
   {
     name: "list_games",
     description:
-      "List the player's ranked games with headline stats (champion, opponent, result, KDA, CS/min, KP, damage share, vision). With no filter it returns the most recent games; with a champion or opponent filter it searches the ENTIRE cached history (200+ games), so use a filter to find older games against a specific champion.",
+      "List the player's ranked games with headline stats (champion, role, opponent, result, KDA, CS/min, KP, damage share, vision). With no filter it returns the most recent games; with a champion, opponent or role filter it searches the ENTIRE cached history (hundreds of games), so use a filter to find older games.",
     input_schema: {
       type: "object",
       properties: {
         count: { type: "integer", description: "Max games to return, newest first (default 10, cap 30)." },
         champion: { type: "string", description: "Only games the player played on this champion." },
         opponent: { type: "string", description: "Only games where this champion was their direct lane opponent." },
+        role: { type: "string", enum: ROLES, description: "Only games the player played in this role." },
       },
     },
   },
@@ -56,12 +60,13 @@ export const TOOL_DEFS = [
   {
     name: "get_metric_history",
     description:
-      "Per-game values for one tracked metric across recent games, plus the average. Use to answer whether something is improving.",
+      "Per-game values for one tracked metric across recent games, plus the average. Defaults to games in the player's main role, because a metric averaged across roles is meaningless; pass role to look at another one. Use to answer whether something is improving.",
     input_schema: {
       type: "object",
       properties: {
         metric: { type: "string", enum: Object.keys(METRICS) },
-        count: { type: "integer", description: "How many games, newest first (max 40)." },
+        count: { type: "integer", description: "How many games in that role, newest first (max 40)." },
+        role: { type: "string", enum: ROLES, description: "Role to look at. Defaults to their main role." },
       },
       required: ["metric"],
     },
@@ -69,7 +74,7 @@ export const TOOL_DEFS = [
   {
     name: "get_benchmark_and_goals",
     description:
-      "The Challenger ADC benchmark the player is measured against, plus their current focus goals and how they're tracking against them.",
+      "The player's recent averages per role next to the Challenger benchmark for each of those roles, plus their current focus goals (which apply to one role) and how they're tracking against them.",
     input_schema: { type: "object", properties: {} },
   },
 ];
@@ -85,16 +90,18 @@ export function makeToolRunner({ loadGames, loadCachedGames, riot, account, riot
         const eq = (a, b) => (a ?? "").toLowerCase() === (b ?? "").toLowerCase();
         // A filtered search spans the whole cached history; an unfiltered one
         // only needs the recent slice.
-        const pool = input.champion || input.opponent
+        const pool = input.champion || input.opponent || input.role
           ? await loadCachedGames()
           : (await loadGames(Math.min(input.count ?? 10, 30))).games;
         const filtered = pool
           .filter((g) => (!input.champion || eq(g.champion, input.champion)))
           .filter((g) => (!input.opponent || eq(g.opponentChampion, input.opponent)))
+          .filter((g) => (!input.role || g.role === input.role))
           .slice(0, Math.min(input.count ?? 10, 30));
         return filtered.map((g) => ({
           matchId: g.matchId,
           champion: g.champion,
+          role: g.role,
           opponent: g.opponentChampion,
           win: g.win,
           minutes: g.minutes,
@@ -104,6 +111,7 @@ export function makeToolRunner({ loadGames, loadCachedGames, riot, account, riot
           killParticipation: g.killParticipation,
           damageShare: g.damageShare,
           visionPerMin: g.visionPerMin,
+          controlWards: g.controlWards,
           csDiffAt14: g.csDiffAt14,
           goldDiffAt14: g.goldDiffAt14,
           daysAgo: Math.floor((Date.now() - g.endedAt) / 86400000),
@@ -166,11 +174,14 @@ export function makeToolRunner({ loadGames, loadCachedGames, riot, account, riot
       }
 
       case "get_metric_history": {
-        const { games } = await loadGames(Math.min(input.count ?? 20, 40));
         const meta = METRICS[input.metric];
         if (!meta) return { error: `Unknown metric ${input.metric}` };
+        const all = await loadCachedGames();
+        const role = input.role ?? primaryRole(all.slice(0, 30));
+        const games = all.filter((g) => g.role === role).slice(0, Math.min(input.count ?? 20, 40));
         return {
           metric: input.metric,
+          role,
           label: meta.label,
           betterWhen: meta.better,
           average: metricAverage(input.metric, games),
@@ -184,10 +195,17 @@ export function makeToolRunner({ loadGames, loadCachedGames, riot, account, riot
       }
 
       case "get_benchmark_and_goals": {
-        const { games } = await loadGames(20);
+        const { games } = await loadGames(30);
+        const byRole = aggregateByRole(games);
+        const bench = await benchmark();
         return {
-          yourAverages: aggregate(games),
-          challengerAdcBenchmark: (await benchmark())?.metrics ?? null,
+          gamesAnalysed: games.length,
+          byRole: Object.fromEntries(
+            Object.entries(byRole).map(([role, yours]) => [
+              role,
+              { yourAverages: yours, challengerBenchmark: benchmarkMetrics(bench, role) },
+            ])
+          ),
           focusGoals: await focusProgress(),
         };
       }
